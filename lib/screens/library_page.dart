@@ -1,0 +1,388 @@
+import 'dart:async';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/app_scope.dart';
+import '../core/formatters.dart';
+import '../core/theme.dart';
+import '../models/track_group.dart';
+import '../state/track_query.dart';
+import '../widgets/artwork.dart';
+import '../widgets/empty_state.dart';
+import '../widgets/filter_sheet.dart';
+import '../widgets/search_field.dart';
+import 'group_detail_page.dart';
+
+class LibraryPage extends StatefulWidget {
+  const LibraryPage({
+    super.key,
+    required this.debounce,
+    required this.active,
+    required this.openImport,
+  });
+
+  final Duration debounce;
+  final bool active;
+  final VoidCallback openImport;
+
+  @override
+  State<LibraryPage> createState() => _LibraryPageState();
+}
+
+class _GroupTabState {
+  final controller = TextEditingController();
+  Timer? timer;
+  String query = '';
+  bool descending = false;
+  Set<String> genres = {};
+
+  void dispose() {
+    timer?.cancel();
+    controller.dispose();
+  }
+}
+
+class _LibraryPageState extends State<LibraryPage> {
+  final _tabs = {for (final kind in GroupKind.values) kind: _GroupTabState()};
+  GroupKind _kind = GroupKind.artist;
+  String? _selected;
+
+  void _updateSearch(_GroupTabState tab, String value) {
+    tab.timer?.cancel();
+    if (value.isEmpty || widget.debounce == Duration.zero) {
+      setState(() => tab.query = value);
+    } else {
+      tab.timer = Timer(
+        widget.debounce,
+        () => setState(() => tab.query = value),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final tab in _tabs.values) {
+      tab.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final library = AppScope.of(context).library;
+    return ListenableBuilder(
+      listenable: library,
+      builder: (context, _) {
+        final genres = _tabs[_kind]!.genres
+            .map((name) => name.toLowerCase())
+            .toSet();
+        final groups = genres.isEmpty
+            ? library.groups(_kind)
+            : groupTracks(
+                library.tracks
+                    .where(
+                      (track) => genres.contains(track.genre.toLowerCase()),
+                    )
+                    .toList(),
+                _kind,
+              );
+        final group = groups
+            .where((group) => group.name.toLowerCase() == _selected)
+            .firstOrNull;
+        return PopScope(
+          canPop: !widget.active || group == null,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop && widget.active && group != null) {
+              setState(() => _selected = null);
+            }
+          },
+          child: group == null
+              ? _buildGroups(context, groups)
+              : GroupDetailPage(
+                  key: ValueKey((_kind, group.name)),
+                  group: group,
+                  debounce: widget.debounce,
+                  onBack: () => setState(() => _selected = null),
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildGroups(BuildContext context, List<TrackGroup> filteredGroups) {
+    final library = AppScope.of(context).library;
+    final tab = _tabs[_kind]!;
+    final tokens = tab.query.toLowerCase().trim().split(RegExp(r'\s+'));
+    final groups = filteredGroups
+        .where((group) => tokens.every(group.name.toLowerCase().contains))
+        .toList();
+    final ordered = tab.descending ? groups.reversed.toList() : groups;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxHeight < 300;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!compact) ...[
+                    const SizedBox(height: AppSpacing.xl),
+                    Semantics(
+                      header: true,
+                      child: Text('Library', style: displayText),
+                    ),
+                    const SizedBox(height: AppSpacing.l),
+                  ],
+                  if (constraints.maxHeight >= 170)
+                    SizedBox(
+                      width: double.infinity,
+                      child: SegmentedButton<GroupKind>(
+                        showSelectedIcon: false,
+                        segments: [
+                          for (final kind in GroupKind.values)
+                            ButtonSegment(
+                              value: kind,
+                              label: Text(kind.plural),
+                            ),
+                        ],
+                        selected: {_kind},
+                        onSelectionChanged: (selection) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _kind = selection.single);
+                        },
+                      ),
+                    ),
+                  const SizedBox(height: AppSpacing.s),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SearchField(
+                          key: ValueKey(_kind),
+                          controller: tab.controller,
+                          label: 'Search ${_kind.plural.toLowerCase()}',
+                          onChanged: (value) => _updateSearch(tab, value),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      if (_kind != GroupKind.genre)
+                        IconButton(
+                          tooltip: 'Filter library by genre',
+                          icon: Badge(
+                            isLabelVisible: tab.genres.isNotEmpty,
+                            backgroundColor: Colors.white,
+                            textColor: AppColors.background,
+                            label: Text('${tab.genres.length}'),
+                            child: const Icon(Icons.tune_rounded, size: 21),
+                          ),
+                          onPressed: () async {
+                            final result = await showGenreFilters(
+                              context,
+                              tab.genres,
+                              library
+                                  .groups(GroupKind.genre)
+                                  .map((group) => group.name)
+                                  .toList(),
+                            );
+                            if (mounted && result != null) {
+                              setState(() => tab.genres = result);
+                            }
+                          },
+                        ),
+                      PopupMenuButton<bool>(
+                        tooltip: 'Sort ${_kind.plural.toLowerCase()}',
+                        initialValue: tab.descending,
+                        icon: const Icon(Icons.sort_by_alpha_rounded, size: 21),
+                        onSelected: (value) =>
+                            setState(() => tab.descending = value),
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(value: false, child: Text('A–Z')),
+                          PopupMenuItem(value: true, child: Text('Z–A')),
+                        ],
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.m),
+            const Divider(),
+            Expanded(
+              child: library.tracks.isEmpty
+                  ? EmptyState(
+                      icon: Icons.library_music_outlined,
+                      title: 'Your library is empty',
+                      message: 'Imported music will appear here by artist, album, and genre.',
+                      actions: [
+                        FilledButton(
+                          onPressed: widget.openImport,
+                          child: const Text('Import music'),
+                        ),
+                      ],
+                    )
+                  : ordered.isEmpty
+                  ? EmptyState(
+                      icon: Icons.search_off,
+                      title: 'No matching ${_kind.plural.toLowerCase()}',
+                      message: 'Try a different search or clear your filters.',
+                      actions: [
+                        TextButton(
+                          onPressed: () {
+                            tab.controller.clear();
+                            _updateSearch(tab, '');
+                            setState(() => tab.genres = {});
+                          },
+                          child: const Text('Clear search and filters'),
+                        ),
+                      ],
+                    )
+                  : LayoutBuilder(
+                      builder: (context, size) {
+                        void open(TrackGroup group) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _selected = group.name.toLowerCase());
+                        }
+
+                        if (_kind == GroupKind.album && size.maxWidth < 640) {
+                          return GridView.builder(
+                            key: const PageStorageKey('library-album-grid'),
+                            padding: const EdgeInsets.all(AppSpacing.edge),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            gridDelegate:
+                                SliverGridDelegateWithFixedCrossAxisCount(
+                                  crossAxisCount: 2,
+                                  crossAxisSpacing: AppSpacing.m,
+                                  mainAxisSpacing: AppSpacing.m,
+                                  mainAxisExtent: (size.maxWidth - 52) / 2 + 76,
+                                ),
+                            itemCount: ordered.length,
+                            itemBuilder: (context, index) => _AlbumCard(
+                              group: ordered[index],
+                              onTap: () => open(ordered[index]),
+                            ),
+                          );
+                        }
+                        return ListView.builder(
+                          key: PageStorageKey('library-${_kind.name}-list'),
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          itemCount: ordered.length,
+                          itemBuilder: (context, index) => _GroupRow(
+                            group: ordered[index],
+                            onTap: () => open(ordered[index]),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _GroupRow extends StatelessWidget {
+  const _GroupRow({required this.group, required this.onTap});
+
+  final TrackGroup group;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
+    child: Padding(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.edge,
+        vertical: AppSpacing.s,
+      ),
+      child: SizedBox(
+        height: group.kind == GroupKind.genre ? 44 : 48,
+        child: Row(
+          children: [
+            if (group.kind != GroupKind.genre) ...[
+              Artwork(
+                label: group.name,
+                size: 48,
+                path: group.kind == GroupKind.album
+                    ? group.tracks.first.artPath
+                    : null,
+              ),
+              const SizedBox(width: AppSpacing.m),
+            ],
+            Expanded(
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    group.name,
+                    style: titleText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  Text(
+                    '${countLabel(group.tracks.length, 'track')} · ${listeningTime(group.duration)}',
+                    style: metaText.copyWith(fontFeatures: tabularFigures),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: AppColors.muted, size: 21),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class _AlbumCard extends StatelessWidget {
+  const _AlbumCard({required this.group, required this.onTap});
+
+  final TrackGroup group;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final track = group.tracks.first;
+      return InkWell(
+        borderRadius: AppRadius.standard,
+        onTap: onTap,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Artwork(
+              label: group.name,
+              path: track.artPath,
+              size: constraints.maxWidth,
+            ),
+            const SizedBox(height: AppSpacing.s),
+            Text(
+              group.name,
+              style: titleText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              track.albumArtist ?? track.artist,
+              style: metaText,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              countLabel(group.tracks.length, 'track'),
+              style: metaText,
+              maxLines: 1,
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}

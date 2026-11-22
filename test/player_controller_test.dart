@@ -1,0 +1,184 @@
+import 'dart:math';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:tunli/data/library_store.dart';
+import 'package:tunli/models/player_snapshot.dart';
+import 'package:tunli/playback/player_controller.dart';
+import 'package:tunli/state/library_controller.dart';
+
+import 'support/fixtures.dart';
+
+void main() {
+  final a = testTrack('a', seconds: 120);
+  final b = testTrack('b', seconds: 80);
+  final c = testTrack('c', seconds: 60);
+  final tracks = [a, b, c];
+
+  late InMemoryLibraryStore store;
+  late LibraryController library;
+  late FakeAudioEngine engine;
+  late PlayerController player;
+
+  setUp(() async {
+    store = InMemoryLibraryStore(tracks: tracks);
+    library = LibraryController(store);
+    await library.load();
+    engine = FakeAudioEngine();
+    player = PlayerController(engine, library, random: Random(2));
+  });
+
+  tearDown(() {
+    player.dispose();
+    library.dispose();
+  });
+
+  Future<void> settle() => Future<void>.delayed(Duration.zero);
+
+  test(
+    'uses only the source queue and respects manual navigation boundaries',
+    () async {
+      await player.playTrack(b, sourceQueue: [c, b], queueTitle: 'Genre: Jazz');
+      expect(player.queue, [c, b]);
+      expect(player.currentIndex, 1);
+      expect(player.queueTitle, 'Genre: Jazz');
+      expect(engine.active, isTrue);
+      await player.next();
+      expect(player.current, b);
+      expect(player.isPlaying, isFalse);
+      expect(player.position, Duration.zero);
+      await player.previous();
+      expect(player.current, c);
+      await player.seek(const Duration(seconds: 8));
+      final sources = engine.sourceCalls.length;
+      await player.previous();
+      expect(engine.sourceCalls, hasLength(sources));
+      expect(engine.seekCalls.last, Duration.zero);
+      await player.previous();
+      expect(player.current, c);
+      await player.cycleRepeat();
+      await player.previous();
+      expect(player.current, b);
+    },
+  );
+
+  test('repeat off stops, repeat all wraps, repeat one restarts and manual next advances', () async {
+    await player.playTrack(c, sourceQueue: tracks, queueTitle: 'Tracks');
+    engine.complete();
+    await settle();
+    expect(player.current, c);
+    expect(player.isPlaying, isFalse);
+    expect(engine.seekCalls.last, Duration.zero);
+    await player.cycleRepeat();
+    await player.togglePlayback();
+    engine.complete();
+    await settle();
+    expect(player.current, a);
+    expect(player.isPlaying, isTrue);
+    await player.cycleRepeat();
+    final before = engine.playCalls;
+    engine.complete();
+    await settle();
+    expect(player.current, a);
+    expect(engine.playCalls, before + 1);
+    await player.next();
+    expect(player.current, b);
+  });
+
+  test('shuffle keeps current first and restores base order and duplicate identity', () async {
+    await player.playTrack(b, sourceQueue: tracks, queueTitle: 'Tracks');
+    await player.toggleShuffle();
+    expect(player.currentIndex, 0);
+    expect(player.queue.first, b);
+    expect(player.queue, unorderedEquals(tracks));
+    expect(player.baseQueue, tracks);
+    await player.playNext(b);
+    await player.jump(1);
+    await player.toggleShuffle();
+    expect(player.queue, [a, b, b, c]);
+    expect(player.currentIndex, 2);
+  });
+
+  test(
+    'queue inserts, jumps, removes and library deletion stay synchronized',
+    () async {
+      await player.playTrack(a, sourceQueue: [a, b], queueTitle: 'Tracks');
+      await player.playNext(c);
+      await player.addToQueue(b);
+      expect(player.queue, [a, c, b, b]);
+      await player.removeFromQueue(2);
+      expect(player.queue, [a, c, b]);
+      await player.jump(1);
+      expect(player.current, c);
+      await player.removeFromQueue(0);
+      expect(player.currentIndex, 0);
+      await library.remove(c.id);
+      expect(player.current, isNull);
+      expect(player.queue, [b]);
+      expect(engine.active, isFalse);
+      await player.jump(0);
+      await player.removeFromQueue(0);
+      expect(player.current, isNull);
+      expect(player.baseQueue, isEmpty);
+    },
+  );
+
+  test(
+    'queue actions prepare a paused track when the player is empty',
+    () async {
+      await player.addToQueue(a);
+      expect(player.current, a);
+      expect(player.isPlaying, isFalse);
+      await player.playNext(c);
+      await player.addToQueue(b);
+      expect(player.queue, [a, c, b]);
+      expect(engine.playCalls, 0);
+      await player.togglePlayback();
+      expect(player.isPlaying, isTrue);
+    },
+  );
+
+  test('restores paused, clamps time and preserves the selected index after missing IDs', () async {
+    store.snapshot = const PlayerSnapshot(
+      queue: ['missing', 'b', 'a'],
+      baseQueue: ['a', 'b', 'missing'],
+      currentIndex: 1,
+      position: Duration(minutes: 11),
+      shuffle: true,
+      repeat: RepeatMode.one,
+      queueTitle: 'Album: Night Forms',
+    );
+    await player.restore();
+    expect(player.current, b);
+    expect(player.currentIndex, 0);
+    expect(player.position, b.duration);
+    expect(engine.seekCalls, [b.duration]);
+    expect(engine.playCalls, 0);
+    expect(player.shuffle, isTrue);
+    expect(player.repeat, RepeatMode.one);
+  });
+
+  test('engine duration fills a missing tag and is persisted', () async {
+    final unknown = testTrack('unknown', seconds: 0);
+    await library.add(unknown);
+    engine.measuredDuration = const Duration(seconds: 18);
+    await player.playTrack(
+      unknown,
+      sourceQueue: [unknown],
+      queueTitle: 'Tracks',
+    );
+    await library.flush();
+    expect(player.duration, engine.measuredDuration);
+    expect((await store.load()).last.duration, engine.measuredDuration);
+  });
+
+  test('an automatic error skips one file and a broken queue stops', () async {
+    await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+    engine.brokenPaths.addAll([b.filePath, c.filePath]);
+    engine.complete();
+    await settle();
+    expect(engine.sourceCalls, [a.filePath, b.filePath, c.filePath]);
+    expect(player.isPlaying, isFalse);
+    expect(player.takeError(), "Couldn't play this file");
+    expect(library.tracks, tracks);
+  });
+}

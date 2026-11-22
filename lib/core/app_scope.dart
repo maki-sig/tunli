@@ -1,0 +1,28 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../data/import_service.dart';
+import '../playback/player_controller.dart';
+import '../state/library_controller.dart';
+
+class AppScope extends InheritedWidget {
+  const AppScope({
+    super.key,
+    required this.library,
+    required this.player,
+    required this.importer,
+    required super.child,
+  });
+
+  final LibraryController library;
+  final PlayerController player;
+  final ImportService importer;
+
+  static AppScope of(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<AppScope>()!;
+
+  @override
+  bool updateShouldNotify(AppScope oldWidget) =>
+      library != oldWidget.library ||
+      player != oldWidget.player ||
+      importer != oldWidget.importer;
+}
