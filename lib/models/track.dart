@@ -9,6 +9,7 @@ class Track {
     required this.duration,
     this.trackNumber,
     this.year,
+    this.labelsFromFilename,
     required this.filePath,
     this.artPath,
     required this.fileSize,
@@ -24,6 +25,7 @@ class Track {
   final String? albumArtist, artPath;
   final Duration duration;
   final int? trackNumber, year;
+  final bool? labelsFromFilename;
   final int fileSize;
   final DateTime addedAt;
   final bool favorite;
@@ -45,6 +47,7 @@ class Track {
     bool? favorite,
     String? filePath,
     String? artPath,
+    bool? labelsFromFilename,
   }) => Track(
     id: id,
     title: title ?? this.title,
@@ -55,6 +58,7 @@ class Track {
     duration: duration ?? this.duration,
     trackNumber: trackNumber,
     year: year,
+    labelsFromFilename: labelsFromFilename ?? this.labelsFromFilename,
     filePath: filePath ?? this.filePath,
     artPath: artPath ?? this.artPath,
     fileSize: fileSize,
@@ -75,6 +79,7 @@ class Track {
     ),
     trackNumber: json['trackNumber'] as int?,
     year: json['year'] as int?,
+    labelsFromFilename: json['labelsFromFilename'] as bool?,
     filePath: json['filePath'] as String,
     artPath: json['artPath'] as String?,
     fileSize: json['fileSize'] as int? ?? 0,
@@ -95,6 +100,7 @@ class Track {
     'durationMs': duration.inMilliseconds,
     'trackNumber': trackNumber,
     'year': year,
+    if (labelsFromFilename != null) 'labelsFromFilename': labelsFromFilename,
     'filePath': filePath,
     'artPath': artPath,
     'fileSize': fileSize,

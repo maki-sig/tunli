@@ -15,6 +15,14 @@ void main() {
     expect(copy.searchHaystack, 'low light the signals night forms electronic');
   });
 
+  test('filename provenance preserves all three JSON states', () {
+    for (final value in <bool?>[null, true, false]) {
+      final json = testTrack('labels', labelsFromFilename: value).toJson();
+      expect(json.containsKey('labelsFromFilename'), value != null);
+      expect(Track.fromJson(json).labelsFromFilename, value);
+    }
+  });
+
   test('missing and blank tags use consistent fallbacks', () {
     final track = Track.fromJson({
       'id': 'a',

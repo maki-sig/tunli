@@ -16,12 +16,14 @@ class TrackMetadata {
     this.duration = Duration.zero,
     this.trackNumber,
     this.year,
+    this.labelsFromFilename = false,
   });
 
   final String title, artist, album, genre;
   final String? albumArtist;
   final Duration duration;
   final int? trackNumber, year;
+  final bool labelsFromFilename;
 
   TrackMetadata withLabels(
     String title,
@@ -58,6 +60,39 @@ String? _nonEmpty(String? value) {
   return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
 
+({String title, String artist}) _filenameLabels(
+  String cleaned,
+  String? parent,
+) {
+  final separator = cleaned.indexOf(' - ');
+  if (separator < 0) {
+    return (title: cleaned, artist: 'Unknown artist');
+  }
+
+  final left = cleaned.substring(0, separator).trim();
+  final right = cleaned.substring(separator + 3).trim();
+  if (left.isEmpty || right.isEmpty) {
+    return (title: cleaned, artist: 'Unknown artist');
+  }
+
+  final folder = parent?.trim().toLowerCase();
+  final leftIsArtist = folder != null && folder == left.toLowerCase();
+  final rightIsArtist = folder != null && folder == right.toLowerCase();
+
+  // Artist/.../07. Atlas - Last Song.mp3
+  if (leftIsArtist && !rightIsArtist) {
+    return (title: right, artist: left);
+  }
+
+  // Tatsuro Yamashita/.../Fragile - Tatsuro Yamashita.mp3
+  if (rightIsArtist && !leftIsArtist) {
+    return (title: left, artist: right);
+  }
+
+  // No folder signal: use the library's convention.
+  return (title: left, artist: right);
+}
+
 TrackMetadata _readTags((String, String, bool) input) {
   final (path, name, desktop) = input;
   AudioMetadata? tags;
@@ -71,28 +106,26 @@ TrackMetadata _readTags((String, String, bool) input) {
       .replaceFirst(RegExp(r'^\d{1,3}[ ._-]+'), '')
       .replaceAll('_', ' ')
       .trim();
-  final separator = cleaned.indexOf(' - ');
-  final title = separator < 0
-      ? cleaned
-      : cleaned.substring(separator + 3).trim();
   final parent = desktop ? p.basename(p.dirname(path)) : null;
   final tagDuration = tags?.duration ?? Duration.zero;
+  final labels = _filenameLabels(cleaned, parent);
+
   return TrackMetadata(
     title:
         _nonEmpty(tags?.title) ??
-        _nonEmpty(title) ??
+        _nonEmpty(labels.title) ??
         _nonEmpty(basename) ??
         'Unknown title',
     artist:
-        _nonEmpty(tags?.artist) ??
-        (separator < 0 ? null : _nonEmpty(cleaned.substring(0, separator))) ??
-        'Unknown artist',
+        _nonEmpty(tags?.artist) ?? _nonEmpty(labels.artist) ?? 'Unknown artist',
     album: _nonEmpty(tags?.album) ?? _nonEmpty(parent) ?? 'Imported',
     albumArtist: _nonEmpty(tags?.albumArtist),
     genre: _nonEmpty(tags?.genres.firstOrNull) ?? 'Uncategorized',
     duration: tagDuration > Duration.zero ? tagDuration : Duration.zero,
     trackNumber: tags?.trackNumber,
     year: tags?.year?.year,
+    labelsFromFilename:
+        _nonEmpty(tags?.title) == null || _nonEmpty(tags?.artist) == null,
   );
 }
 

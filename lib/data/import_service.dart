@@ -179,6 +179,7 @@ class ImportService {
           duration: tags.duration,
           trackNumber: tags.trackNumber,
           year: tags.year,
+          labelsFromFilename: tags.labelsFromFilename,
           filePath: audio,
           artPath: art,
           fileSize: item.size,

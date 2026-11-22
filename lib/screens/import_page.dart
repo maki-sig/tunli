@@ -434,7 +434,8 @@ class _PendingFile extends StatelessWidget {
                     const SizedBox(height: AppSpacing.xs),
                     if (tags != null)
                       Text(
-                        '${tags.title} · ${tags.artist} · ${tags.album} · ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
+                        'Title: ${tags.title} · Artist: ${tags.artist} · '
+                        'Album: ${tags.album} · Genre: ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
                         style: metaText,
                       ),
                     Text(

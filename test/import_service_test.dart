@@ -44,7 +44,9 @@ void main() {
     importer.markDuplicates([item, duplicate]);
     expect(item.status, ImportStatus.ready);
     expect(duplicate.status, ImportStatus.duplicate);
+    expect(item.tags?.title, 'Original');
     expect(item.tags?.artist, 'Fixture Artist');
+    expect(item.tags?.labelsFromFilename, isFalse);
     expect(item.tags?.album, 'Fixture Album');
     expect(item.tags?.genre, 'Test Genre');
     expect(item.tags?.trackNumber, 2);
@@ -77,7 +79,7 @@ void main() {
 
   test('untagged audio uses filename and parent folder fallbacks', () async {
     final source = await writeTestWave(
-      File(p.join(sandbox.path, '07. Atlas - Last_Song.wav')),
+      File(p.join(sandbox.path, '07. Last_Song - Atlas.wav')),
     );
     final tags = await const MetadataService().read(
       source.path,
@@ -86,6 +88,7 @@ void main() {
     );
     expect(tags.title, 'Last Song');
     expect(tags.artist, 'Atlas');
+    expect(tags.labelsFromFilename, isTrue);
     expect(tags.album, p.basename(sandbox.path));
     expect(tags.genre, 'Uncategorized');
     final empty = File(p.join(sandbox.path, 'empty.wav'))..createSync();
@@ -93,6 +96,33 @@ void main() {
     await importer.inspect(pending);
     expect(pending.status, ImportStatus.failed);
   });
+
+  test(
+    'filename labels use title first unless the parent matches the artist',
+    () async {
+      final artistFolder = await Directory(p.join(sandbox.path, 'Atlas'))
+          .create();
+      for (final (folder, name, title, artist) in [
+        (
+          sandbox,
+          'Fragile - Tatsuro Yamashita.wav',
+          'Fragile',
+          'Tatsuro Yamashita',
+        ),
+        (artistFolder, '07. Atlas - Last_Song.wav', 'Last Song', 'Atlas'),
+      ]) {
+        final source = await writeTestWave(File(p.join(folder.path, name)));
+        final tags = await const MetadataService().read(
+          source.path,
+          name,
+          desktop: true,
+        );
+        expect(tags.title, title);
+        expect(tags.artist, artist);
+        expect(tags.labelsFromFilename, isTrue);
+      }
+    },
+  );
 
   test(
     'invalid library JSON is quarantined separately from the player snapshot',

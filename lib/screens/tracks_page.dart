@@ -144,48 +144,55 @@ class _TracksPageState extends State<TracksPage> {
                     horizontal: AppSpacing.edge,
                     vertical: AppSpacing.xs,
                   ),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: SearchField(
-                          controller: _search,
-                          label: 'Search tracks',
-                          onChanged: _searchChanged,
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.s),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          border: Border.all(color: AppColors.line),
-                          borderRadius: AppRadius.small,
-                        ),
-                        child: IconButton(
-                          tooltip: 'Filter and sort tracks',
-                          icon: Badge(
-                            isLabelVisible: _filter.activeCount > 0,
-                            backgroundColor: Colors.white,
-                            textColor: AppColors.background,
-                            label: Text('${_filter.activeCount}'),
-                            child: const Icon(Icons.tune_rounded, size: 21),
+                  child: IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: SearchField(
+                            key: const ValueKey('tracks-search'),
+                            controller: _search,
+                            label: 'Search tracks',
+                            onChanged: _searchChanged,
                           ),
-                          onPressed: () async {
-                            final result = await showTrackFilters(
-                              context,
-                              _filter,
-                              library
-                                  .groups(GroupKind.genre)
-                                  .map((group) => group.name)
-                                  .toList(),
-                              library
-                                  .groups(GroupKind.artist)
-                                  .map((group) => group.name)
-                                  .toList(),
-                            );
-                            if (mounted && result != null) _setFilter(result);
-                          },
                         ),
-                      ),
-                    ],
+                        const SizedBox(width: AppSpacing.s),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: Border.all(color: AppColors.line),
+                            borderRadius: AppRadius.small,
+                          ),
+                          child: IconButton(
+                            key: const ValueKey('tracks-filter'),
+                            tooltip: 'Filter and sort tracks',
+                            icon: Badge(
+                              isLabelVisible: _filter.activeCount > 0,
+                              backgroundColor: Colors.white,
+                              textColor: AppColors.background,
+                              label: Text('${_filter.activeCount}'),
+                              child: const Icon(Icons.tune_rounded, size: 21),
+                            ),
+                            onPressed: () async {
+                              final result = await showTrackFilters(
+                                context,
+                                _filter,
+                                library
+                                    .groups(GroupKind.genre)
+                                    .map((group) => group.name)
+                                    .toList(),
+                                library
+                                    .groups(GroupKind.artist)
+                                    .map((group) => group.name)
+                                    .toList(),
+                              );
+                              if (mounted && result != null) {
+                                _setFilter(result);
+                              }
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
                 if (!compact)

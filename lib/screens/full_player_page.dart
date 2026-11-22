@@ -13,7 +13,7 @@ import '../playback/player_controller.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/queue_sheet.dart';
-import '../widgets/ring_progress.dart';
+import '../widgets/seek_bar.dart';
 
 Future<void> openFullPlayer(BuildContext context) {
   final duration = MediaQuery.disableAnimationsOf(context)
@@ -114,7 +114,7 @@ class FullPlayerPage extends StatelessWidget {
                                           key: ValueKey(track.id),
                                           player: player,
                                           track: track,
-                                          ringSize: math
+                                          blockSize: math
                                               .min(
                                                 300.0,
                                                 math.min(
@@ -136,7 +136,7 @@ class FullPlayerPage extends StatelessWidget {
                                 final reserve = size.maxHeight < 470
                                     ? 205
                                     : 260;
-                                final ringSize = math
+                                final blockSize = math
                                     .min(
                                       size.maxWidth - 40,
                                       size.maxHeight - reserve,
@@ -148,7 +148,7 @@ class FullPlayerPage extends StatelessWidget {
                                       key: ValueKey(track.id),
                                       player: player,
                                       track: track,
-                                      ringSize: ringSize,
+                                      blockSize: blockSize,
                                       compact: compact,
                                     ),
                                     Expanded(
@@ -175,13 +175,13 @@ class _PlayerBody extends StatefulWidget {
     super.key,
     required this.player,
     required this.track,
-    required this.ringSize,
+    required this.blockSize,
     this.compact = false,
   });
 
   final PlayerController player;
   final Track track;
-  final double ringSize;
+  final double blockSize;
   final bool compact;
 
   @override
@@ -201,10 +201,15 @@ class _PlayerBodyState extends State<_PlayerBody> {
   Widget build(BuildContext context) {
     final player = widget.player;
     final track = widget.track;
-    final size = widget.ringSize;
+    final size = widget.blockSize;
     final art = Hero(
       tag: playerArtworkHero,
-      child: Artwork(label: track.album, size: size * .80, path: track.artPath),
+      child: Artwork(
+        key: const ValueKey('full-player-artwork'),
+        label: track.album,
+        size: size * .80,
+        path: track.artPath,
+      ),
     );
     Duration fromProgress(double value) => Duration(
       microseconds: (player.duration.inMicroseconds * value).round(),
@@ -215,31 +220,33 @@ class _PlayerBodyState extends State<_PlayerBody> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(height: widget.compact ? AppSpacing.xs : AppSpacing.m),
-          ListenableBuilder(
-            listenable: player.positionChanges,
-            builder: (context, _) => RingProgress(
-              key: const ValueKey('full-player-ring'),
-              size: size,
-              strokeWidth: 3,
-              progress: player.progress,
-              center: art,
-              keyboardStep: player.duration > Duration.zero
-                  ? 10000000 / player.duration.inMicroseconds
-                  : .05,
-              onSeekStart: (value) => _preview.value = value,
-              onSeekUpdate: (value) => _preview.value = value,
-              onSeekCancel: () => _preview.value = null,
-              onSeekEnd: player.duration <= Duration.zero || player.isLoading
-                  ? null
-                  : (value) {
-                      _preview.value = null;
-                      unawaited(player.seek(fromProgress(value)));
-                    },
-            ),
-          ),
+          art,
           const SizedBox(height: AppSpacing.s),
           SizedBox(
-            width: size,
+            width: size * .80,
+            child: ListenableBuilder(
+              listenable: player.positionChanges,
+              builder: (context, _) => SeekBar(
+                key: const ValueKey('full-player-progress'),
+                progress: player.progress,
+                keyboardStep: player.duration > Duration.zero
+                    ? 10000000 / player.duration.inMicroseconds
+                    : .05,
+                onSeekStart: (value) => _preview.value = value,
+                onSeekUpdate: (value) => _preview.value = value,
+                onSeekCancel: () => _preview.value = null,
+                onSeekEnd: player.duration <= Duration.zero || player.isLoading
+                    ? null
+                    : (value) {
+                        _preview.value = null;
+                        unawaited(player.seek(fromProgress(value)));
+                      },
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          SizedBox(
+            width: size * .80,
             child: ListenableBuilder(
               listenable: Listenable.merge([player.positionChanges, _preview]),
               builder: (context, _) {

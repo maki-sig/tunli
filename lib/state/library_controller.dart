@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../data/label_repair.dart';
 import '../data/library_store.dart';
 import '../models/track.dart';
 import '../models/track_group.dart';
@@ -33,7 +34,22 @@ class LibraryController extends ChangeNotifier {
 
   Future<void> load() async {
     try {
-      _replace(await store.load());
+      final loaded = await store.load();
+      final repaired = <Track>[];
+      var changed = false;
+      for (final track in loaded) {
+        final next = repairLegacyLabels(track);
+        repaired.add(next);
+        if (!identical(track, next)) changed = true;
+      }
+      _replace(repaired);
+      if (changed) {
+        try {
+          await store.save(repaired);
+        } catch (_) {
+          reportWarning('The repaired library could not be saved.');
+        }
+      }
     } catch (_) {
       reportWarning('The saved library could not be opened.');
     }

@@ -10,10 +10,12 @@ import 'package:tunli/data/metadata_service.dart';
 import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/models/track.dart';
 import 'package:tunli/playback/player_controller.dart';
+import 'package:tunli/screens/full_player_page.dart';
 import 'package:tunli/state/library_controller.dart';
 import 'package:tunli/widgets/app_bottom_nav.dart';
 import 'package:tunli/widgets/queue_sheet.dart';
 import 'package:tunli/widgets/ring_progress.dart';
+import 'package:tunli/widgets/seek_bar.dart';
 
 import 'support/fixtures.dart';
 
@@ -199,26 +201,28 @@ void main() {
       expect(mini, findsOneWidget);
       await _openPlayer(tester, a.title);
       expect(find.text('NOW PLAYING'), findsOneWidget);
-      final ring = find.byKey(const ValueKey('full-player-ring'));
-      expect(tester.getSemantics(ring).value, '50 percent');
+      final bar = find.byKey(const ValueKey('full-player-progress'));
+      expect(tester.widget<SeekBar>(bar).progress, .5);
+      expect(tester.getSemantics(bar).value, '50 percent');
       final before = app.engine.seekCalls.length;
-      await tester.tap(ring);
-      await tester.pumpAndSettle();
-      expect(app.engine.seekCalls.length, before);
-      final rect = tester.getRect(ring);
-      final top = rect.topCenter + const Offset(0, 4);
-      final right = rect.centerRight - const Offset(4, 0);
-      final drag = await tester.startGesture(top);
-      await drag.moveTo(right);
-      await tester.pump();
-      expect(app.engine.seekCalls.length, before);
-      await drag.up();
+      final rect = tester.getRect(bar);
+      await tester.tapAt(Offset(rect.left + rect.width * .25, rect.center.dy));
       await tester.pumpAndSettle();
       expect(app.engine.seekCalls.length, before + 1);
       expect(app.engine.seekCalls.last.inSeconds, closeTo(25, 1));
+      final drag = await tester.startGesture(
+        Offset(rect.left + rect.width * .25, rect.center.dy),
+      );
+      await drag.moveTo(Offset(rect.left + rect.width * .75, rect.center.dy));
+      await tester.pump();
+      expect(app.engine.seekCalls.length, before + 1);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(app.engine.seekCalls.length, before + 2);
+      expect(app.engine.seekCalls.last.inSeconds, closeTo(75, 1));
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
-      expect(app.engine.seekCalls.last.inSeconds, closeTo(35, 1));
+      expect(app.engine.seekCalls.last.inSeconds, closeTo(85, 1));
 
       await tester.tap(find.byTooltip('Repeat off'));
       await tester.pumpAndSettle();
@@ -320,6 +324,8 @@ void main() {
     importer.read.complete();
     await tester.pumpAndSettle();
     expect(find.textContaining('Duplicate'), findsOneWidget);
+    expect(find.textContaining('Title: Fresh'), findsNWidgets(2));
+    expect(find.textContaining('Artist: Rina'), findsNWidgets(2));
     await tester.tap(find.byTooltip('Edit metadata for Fresh.wav'));
     await tester.pumpAndSettle();
     await tester.enterText(
@@ -363,9 +369,52 @@ void main() {
       await tester.pumpAndSettle();
       await _nav(tester, 'Import');
       await _openPlayer(tester, track.title);
-      expect(find.byKey(const ValueKey('full-player-ring')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('full-player-progress')),
+        findsOneWidget,
+      );
+      final bar = find.byKey(const ValueKey('full-player-progress'));
+      final art = find.byKey(const ValueKey('full-player-artwork'));
+      expect(
+        tester.getRect(bar).top,
+        greaterThanOrEqualTo(tester.getRect(art).bottom),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(FullPlayerPage),
+          matching: find.byType(RingProgress),
+        ),
+        findsNothing,
+      );
       expect(find.text('View all'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('search actions match the search field height', (tester) async {
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await _pumpApp(tester, [a, b, c]);
+
+    final tracksSearch = tester
+        .getSize(find.byKey(const ValueKey('tracks-search')))
+        .height;
+    final tracksFilter = tester
+        .getSize(find.byKey(const ValueKey('tracks-filter')))
+        .height;
+    expect(tracksFilter, moreOrLessEquals(tracksSearch));
+
+    await _nav(tester, 'Library');
+    final librarySearch = tester
+        .getSize(find.byKey(const ValueKey('library-search-artist')))
+        .height;
+    expect(
+      tester.getSize(find.byKey(const ValueKey('library-filter'))).height,
+      moreOrLessEquals(librarySearch),
+    );
+    expect(
+      tester.getSize(find.byKey(const ValueKey('library-sort'))).height,
+      moreOrLessEquals(librarySearch),
+    );
+  });
 }

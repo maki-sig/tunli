@@ -156,53 +156,62 @@ class _LibraryPageState extends State<LibraryPage> {
                       ),
                     ),
                   const SizedBox(height: AppSpacing.s),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: SearchField(
-                          key: ValueKey(_kind),
-                          controller: tab.controller,
-                          label: 'Search ${_kind.plural.toLowerCase()}',
-                          onChanged: (value) => _updateSearch(tab, value),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                      if (_kind != GroupKind.genre)
-                        IconButton(
-                          tooltip: 'Filter library by genre',
-                          icon: Badge(
-                            isLabelVisible: tab.genres.isNotEmpty,
-                            backgroundColor: Colors.white,
-                            textColor: AppColors.background,
-                            label: Text('${tab.genres.length}'),
-                            child: const Icon(Icons.tune_rounded, size: 21),
+                  IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          child: SearchField(
+                            key: ValueKey('library-search-${_kind.name}'),
+                            controller: tab.controller,
+                            label: 'Search ${_kind.plural.toLowerCase()}',
+                            onChanged: (value) => _updateSearch(tab, value),
                           ),
-                          onPressed: () async {
-                            final result = await showGenreFilters(
-                              context,
-                              tab.genres,
-                              library
-                                  .groups(GroupKind.genre)
-                                  .map((group) => group.name)
-                                  .toList(),
-                            );
-                            if (mounted && result != null) {
-                              setState(() => tab.genres = result);
-                            }
-                          },
                         ),
-                      PopupMenuButton<bool>(
-                        tooltip: 'Sort ${_kind.plural.toLowerCase()}',
-                        initialValue: tab.descending,
-                        icon: const Icon(Icons.sort_by_alpha_rounded, size: 21),
-                        onSelected: (value) =>
-                            setState(() => tab.descending = value),
-                        itemBuilder: (context) => const [
-                          PopupMenuItem(value: false, child: Text('A–Z')),
-                          PopupMenuItem(value: true, child: Text('Z–A')),
-                        ],
-                      ),
-                    ],
+                        const SizedBox(width: AppSpacing.xs),
+                        if (_kind != GroupKind.genre)
+                          IconButton(
+                            key: const ValueKey('library-filter'),
+                            tooltip: 'Filter library by genre',
+                            icon: Badge(
+                              isLabelVisible: tab.genres.isNotEmpty,
+                              backgroundColor: Colors.white,
+                              textColor: AppColors.background,
+                              label: Text('${tab.genres.length}'),
+                              child: const Icon(Icons.tune_rounded, size: 21),
+                            ),
+                            onPressed: () async {
+                              final result = await showGenreFilters(
+                                context,
+                                tab.genres,
+                                library
+                                    .groups(GroupKind.genre)
+                                    .map((group) => group.name)
+                                    .toList(),
+                              );
+                              if (mounted && result != null) {
+                                setState(() => tab.genres = result);
+                              }
+                            },
+                          ),
+                        PopupMenuButton<bool>(
+                          key: const ValueKey('library-sort'),
+                          padding: EdgeInsets.zero,
+                          tooltip: 'Sort ${_kind.plural.toLowerCase()}',
+                          initialValue: tab.descending,
+                          icon: const Icon(
+                            Icons.sort_by_alpha_rounded,
+                            size: 21,
+                          ),
+                          onSelected: (value) =>
+                              setState(() => tab.descending = value),
+                          itemBuilder: (context) => const [
+                            PopupMenuItem(value: false, child: Text('A–Z')),
+                            PopupMenuItem(value: true, child: Text('Z–A')),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

@@ -14,7 +14,9 @@ Track testTrack(
   int? number,
   int addedDay = 1,
   String? artPath,
+  bool? labelsFromFilename = false,
 }) => Track(
+  labelsFromFilename: labelsFromFilename,
   id: id,
   title: title ?? id,
   artist: artist,
