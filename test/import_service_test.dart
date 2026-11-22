@@ -34,11 +34,11 @@ void main() {
 
   test('tagged PCM imports, prefers front artwork and is durable before the import returns', () async {
     final source = await writeTestWave(
-      File(p.join(sandbox.path, 'Audio.wav')),
+      File(p.join(sandbox.path, 'Filename Title - Filename Artist.wav')),
       title: 'Original',
     );
-    final item = ImportFile('Audio.wav', source.path);
-    final duplicate = ImportFile('AUDIO.WAV', source.path);
+    final item = ImportFile(p.basename(source.path), source.path);
+    final duplicate = ImportFile(item.name.toUpperCase(), source.path);
     await importer.inspect(item);
     await importer.inspect(duplicate);
     importer.markDuplicates([item, duplicate]);
@@ -57,6 +57,7 @@ void main() {
     final reopened = await FileLibraryStore(support).load();
     final saved = reopened.single;
     expect(saved.title, 'Edited');
+    expect(saved.labelsFromFilename, isFalse);
     expect(saved.duration, const Duration(seconds: 2));
     expect(
       await File(saved.filePath).readAsBytes(),
@@ -91,6 +92,11 @@ void main() {
     expect(tags.labelsFromFilename, isTrue);
     expect(tags.album, p.basename(sandbox.path));
     expect(tags.genre, 'Uncategorized');
+    expect(tags.withLabels('Edited', '', '', '').labelsFromFilename, isFalse);
+    final item = ImportFile(p.basename(source.path), source.path);
+    await importer.inspect(item);
+    await importer.importOne(item);
+    expect((await store.load()).single.labelsFromFilename, isTrue);
     final empty = File(p.join(sandbox.path, 'empty.wav'))..createSync();
     final pending = ImportFile('empty.wav', empty.path);
     await importer.inspect(pending);

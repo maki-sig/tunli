@@ -72,7 +72,7 @@ class FullPlayerPage extends StatelessWidget {
                             child: Center(
                               child: Semantics(
                                 header: true,
-                                child: Text('NOW PLAYING', style: sectionText),
+                                child: Text('Now playing', style: labelText),
                               ),
                             ),
                           ),
@@ -106,55 +106,58 @@ class FullPlayerPage extends StatelessWidget {
                                     size.maxWidth >= 760 ||
                                     (size.maxWidth >= 530 &&
                                         size.maxHeight < 580);
-                                if (sideBySide) {
-                                  return Row(
-                                    children: [
-                                      Expanded(
-                                        child: _PlayerBody(
-                                          key: ValueKey(track.id),
-                                          player: player,
-                                          track: track,
-                                          blockSize: math
-                                              .min(
-                                                300.0,
-                                                math.min(
-                                                  size.maxWidth / 2 - 40,
-                                                  size.maxHeight - 162,
+                                final compact = size.maxHeight < 620;
+                                final maxArtworkWidth =
+                                    (sideBySide
+                                        ? size.maxWidth / 2
+                                        : size.maxWidth) -
+                                    AppSpacing.edge * 2;
+                                final reserve = sideBySide ? 200 : 270;
+                                final artworkSize = math.min(
+                                  maxArtworkWidth,
+                                  (size.maxHeight - reserve).clamp(
+                                    112.0,
+                                    340.0,
+                                  ),
+                                );
+                                final nowPlaying = _PlayerBody(
+                                  key: ValueKey(track.id),
+                                  player: player,
+                                  track: track,
+                                  artworkSize: artworkSize,
+                                  compact: compact,
+                                );
+                                final queue = ConstrainedBox(
+                                  constraints: const BoxConstraints(
+                                    maxWidth: 420,
+                                  ),
+                                  child: _QueuePreview(player: player),
+                                );
+                                return SingleChildScrollView(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.l,
+                                  ),
+                                  child: sideBySide
+                                      ? Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Expanded(child: nowPlaying),
+                                            Expanded(
+                                              child: Align(
+                                                alignment: Alignment.topCenter,
+                                                child: Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        top: AppSpacing.xl,
+                                                      ),
+                                                  child: queue,
                                                 ),
-                                              )
-                                              .clamp(52.0, 300.0),
-                                        ),
-                                      ),
-                                      const VerticalDivider(),
-                                      Expanded(
-                                        child: _QueuePreview(player: player),
-                                      ),
-                                    ],
-                                  );
-                                }
-                                final compact = size.maxHeight < 530;
-                                final reserve = size.maxHeight < 470
-                                    ? 205
-                                    : 260;
-                                final blockSize = math
-                                    .min(
-                                      size.maxWidth - 40,
-                                      size.maxHeight - reserve,
-                                    )
-                                    .clamp(52.0, 300.0);
-                                return Column(
-                                  children: [
-                                    _PlayerBody(
-                                      key: ValueKey(track.id),
-                                      player: player,
-                                      track: track,
-                                      blockSize: blockSize,
-                                      compact: compact,
-                                    ),
-                                    Expanded(
-                                      child: _QueuePreview(player: player),
-                                    ),
-                                  ],
+                                              ),
+                                            ),
+                                          ],
+                                        )
+                                      : Column(children: [nowPlaying, queue]),
                                 );
                               },
                             ),
@@ -175,13 +178,13 @@ class _PlayerBody extends StatefulWidget {
     super.key,
     required this.player,
     required this.track,
-    required this.blockSize,
+    required this.artworkSize,
     this.compact = false,
   });
 
   final PlayerController player;
   final Track track;
-  final double blockSize;
+  final double artworkSize;
   final bool compact;
 
   @override
@@ -201,13 +204,13 @@ class _PlayerBodyState extends State<_PlayerBody> {
   Widget build(BuildContext context) {
     final player = widget.player;
     final track = widget.track;
-    final size = widget.blockSize;
+    final size = widget.artworkSize;
     final art = Hero(
       tag: playerArtworkHero,
       child: Artwork(
         key: const ValueKey('full-player-artwork'),
         label: track.album,
-        size: size * .80,
+        size: size,
         path: track.artPath,
       ),
     );
@@ -219,70 +222,63 @@ class _PlayerBodyState extends State<_PlayerBody> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          SizedBox(height: widget.compact ? AppSpacing.xs : AppSpacing.m),
+          SizedBox(height: widget.compact ? AppSpacing.s : AppSpacing.l),
           art,
-          const SizedBox(height: AppSpacing.s),
-          SizedBox(
-            width: size * .80,
-            child: ListenableBuilder(
-              listenable: player.positionChanges,
-              builder: (context, _) => SeekBar(
-                key: const ValueKey('full-player-progress'),
-                progress: player.progress,
-                keyboardStep: player.duration > Duration.zero
-                    ? 10000000 / player.duration.inMicroseconds
-                    : .05,
-                onSeekStart: (value) => _preview.value = value,
-                onSeekUpdate: (value) => _preview.value = value,
-                onSeekCancel: () => _preview.value = null,
-                onSeekEnd: player.duration <= Duration.zero || player.isLoading
-                    ? null
-                    : (value) {
-                        _preview.value = null;
-                        unawaited(player.seek(fromProgress(value)));
-                      },
-              ),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: Column(
+              children: [
+                ListenableBuilder(
+                  listenable: player.positionChanges,
+                  builder: (context, _) => SeekBar(
+                    key: const ValueKey('full-player-progress'),
+                    progress: player.progress,
+                    keyboardStep: player.duration > Duration.zero
+                        ? 10000000 / player.duration.inMicroseconds
+                        : .05,
+                    onSeekStart: (value) => _preview.value = value,
+                    onSeekUpdate: (value) => _preview.value = value,
+                    onSeekCancel: () => _preview.value = null,
+                    onSeekEnd:
+                        player.duration <= Duration.zero || player.isLoading
+                        ? null
+                        : (value) {
+                            _preview.value = null;
+                            unawaited(player.seek(fromProgress(value)));
+                          },
+                  ),
+                ),
+                ListenableBuilder(
+                  listenable: Listenable.merge([
+                    player.positionChanges,
+                    _preview,
+                  ]),
+                  builder: (context, _) {
+                    final position = _preview.value == null
+                        ? player.position
+                        : fromProgress(_preview.value!);
+                    final style = metaText.copyWith(
+                      fontFeatures: tabularFigures,
+                    );
+                    return Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(clockTime(position), style: style),
+                        Text(clockTime(player.duration), style: style),
+                      ],
+                    );
+                  },
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: AppSpacing.xs),
-          SizedBox(
-            width: size * .80,
-            child: ListenableBuilder(
-              listenable: Listenable.merge([player.positionChanges, _preview]),
-              builder: (context, _) {
-                final position = _preview.value == null
-                    ? player.position
-                    : fromProgress(_preview.value!);
-                final style = metaText.copyWith(fontFeatures: tabularFigures);
-                return Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Flexible(
-                      child: Text(
-                        clockTime(position),
-                        style: style,
-                        maxLines: 1,
-                      ),
-                    ),
-                    Flexible(
-                      child: Text(
-                        clockTime(player.duration),
-                        style: style,
-                        maxLines: 1,
-                      ),
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-          SizedBox(height: widget.compact ? AppSpacing.s : AppSpacing.m),
+          SizedBox(height: widget.compact ? AppSpacing.s : AppSpacing.l),
           Text(
             track.title,
             textAlign: TextAlign.center,
             maxLines: widget.compact ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: displayText.copyWith(fontSize: 23, height: 1.12),
+            style: widget.compact ? pageTitle : displayText,
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
@@ -292,12 +288,12 @@ class _PlayerBodyState extends State<_PlayerBody> {
             overflow: TextOverflow.ellipsis,
             style: metaText.copyWith(fontSize: 13),
           ),
-          const SizedBox(height: AppSpacing.s),
+          const SizedBox(height: AppSpacing.m),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
             child: _PlaybackControls(player: player),
           ),
-          const SizedBox(height: AppSpacing.xs),
+          SizedBox(height: widget.compact ? AppSpacing.s : AppSpacing.l),
         ],
       ),
     );
@@ -323,7 +319,11 @@ class _PlaybackControls extends StatelessWidget {
         ),
         IconButton(
           tooltip: 'Previous track',
-          icon: const Icon(Icons.skip_previous_rounded, size: 28),
+          icon: const Icon(
+            Icons.skip_previous_rounded,
+            size: 28,
+            color: AppColors.muted,
+          ),
           onPressed: player.previous,
         ),
         IconButton.filled(
@@ -331,8 +331,8 @@ class _PlaybackControls extends StatelessWidget {
               ? 'Loading track'
               : (player.isPlaying ? 'Pause' : 'Play'),
           style: IconButton.styleFrom(
-            minimumSize: const Size.square(64),
-            fixedSize: const Size.square(64),
+            minimumSize: const Size.square(56),
+            fixedSize: const Size.square(56),
             shape: AppRadius.shape,
             foregroundColor: AppColors.background,
             backgroundColor: Colors.white,
@@ -352,7 +352,11 @@ class _PlaybackControls extends StatelessWidget {
         ),
         IconButton(
           tooltip: 'Next track',
-          icon: const Icon(Icons.skip_next_rounded, size: 28),
+          icon: const Icon(
+            Icons.skip_next_rounded,
+            size: 28,
+            color: AppColors.muted,
+          ),
           onPressed: player.next,
         ),
         _ModeButton(
@@ -419,62 +423,36 @@ class _QueuePreview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final queue = player.queue;
-    final start = math.max(0, player.currentIndex);
-    return LayoutBuilder(
-      builder: (context, size) {
-        final count = math.min(
-          5,
-          math.min(
-            queue.length - start,
-            math.max(0, ((size.maxHeight - 50) / 50).floor()),
+    final start = player.currentIndex + 1;
+    final end = math.min(start + 5, queue.length);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
+          child: Row(
+            children: [
+              Expanded(
+                child: Semantics(
+                  header: true,
+                  child: const Text('Up next', style: titleText),
+                ),
+              ),
+              TextButton(
+                onPressed: () => openQueueSheet(context),
+                child: const Text('View all'),
+              ),
+            ],
           ),
-        );
-        if (size.maxHeight < 48) return const SizedBox.shrink();
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.only(
-                left: AppSpacing.edge,
-                right: AppSpacing.m,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Semantics(
-                          header: true,
-                          child: Text('UP NEXT', style: sectionText),
-                        ),
-                        Text(
-                          player.queueTitle,
-                          style: metaText,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => openQueueSheet(context),
-                    child: const Text('View all'),
-                  ),
-                ],
-              ),
-            ),
-            const Divider(),
-            for (var i = start; i < start + count; i++)
-              QueueRow(
-                track: queue[i],
-                selected: i == player.currentIndex,
-                playing: i == player.currentIndex && player.isPlaying,
-                onTap: () => player.jump(i),
-              ),
-          ],
-        );
-      },
+        ),
+        if (start == end)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: AppSpacing.edge),
+            child: Text('No upcoming tracks', style: metaText),
+          ),
+        for (var i = start; i < end; i++)
+          QueueRow(track: queue[i], onTap: () => player.jump(i)),
+      ],
     );
   }
 }

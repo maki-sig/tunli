@@ -9,7 +9,6 @@ import '../core/theme.dart';
 import '../data/import_service.dart';
 import '../data/metadata_service.dart';
 import '../state/library_controller.dart';
-import '../widgets/empty_state.dart';
 import '../widgets/section_header.dart';
 
 class ImportPage extends StatefulWidget {
@@ -125,6 +124,7 @@ class _ImportPageState extends State<ImportPage> {
   Future<void> _edit(ImportFile file) async {
     final updated = await showDialog<TrackMetadata>(
       context: context,
+      animationStyle: modalAnimation(context),
       builder: (context) => _EditMetadataDialog(tags: file.tags!),
     );
     if (mounted && updated != null) setState(() => file.tags = updated);
@@ -134,7 +134,11 @@ class _ImportPageState extends State<ImportPage> {
     final library = _importer!.library;
     final confirmed = await showDialog<bool>(
       context: context,
+      animationStyle: modalAnimation(context),
       builder: (context) => AlertDialog(
+        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+        contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
         title: const Text('Remove all music?'),
         content: const Text(
           'All tracks and artwork stored by Tunli will be removed.',
@@ -183,17 +187,6 @@ class _ImportPageState extends State<ImportPage> {
         .where((file) => file.status == ImportStatus.ready)
         .length;
     final bytes = _files.fold(0, (sum, file) => sum + file.size);
-    final picker = [
-      FilledButton(
-        onPressed: _busy ? null : () => _pick(folder: false),
-        child: const Text('Choose audio files'),
-      ),
-      if (importer.supportsFolders)
-        OutlinedButton(
-          onPressed: _busy ? null : () => _pick(folder: true),
-          child: const Text('Choose folder'),
-        ),
-    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -213,16 +206,30 @@ class _ImportPageState extends State<ImportPage> {
                     children: [
                       Semantics(
                         header: true,
-                        child: Text('Import', style: displayText),
+                        child: const Text('Import', style: pageTitle),
                       ),
-                      if (_files.isNotEmpty) ...[
-                        const SizedBox(height: AppSpacing.l),
-                        Wrap(
-                          spacing: AppSpacing.s,
-                          runSpacing: AppSpacing.s,
-                          children: picker,
-                        ),
-                      ],
+                      const SizedBox(height: AppSpacing.xs),
+                      const Text('Files stay on this device.', style: metaText),
+                      const SizedBox(height: AppSpacing.l),
+                      Wrap(
+                        spacing: AppSpacing.s,
+                        runSpacing: AppSpacing.s,
+                        children: [
+                          FilledButton(
+                            onPressed: _busy
+                                ? null
+                                : () => _pick(folder: false),
+                            child: const Text('Choose files'),
+                          ),
+                          if (importer.supportsFolders)
+                            OutlinedButton(
+                              onPressed: _busy
+                                  ? null
+                                  : () => _pick(folder: true),
+                              child: const Text('Choose folder'),
+                            ),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -240,31 +247,18 @@ class _ImportPageState extends State<ImportPage> {
                   ),
                 ),
               if (_files.isEmpty)
-                SliverToBoxAdapter(
-                  child: Column(
-                    children: [
-                      const SizedBox(height: AppSpacing.xxl),
-                      EmptyState(
-                        icon: Icons.library_add_outlined,
-                        title: 'Bring your own music',
-                        message:
-                            'Files stay on this device. Nothing is uploaded.',
-                        actions: picker,
-                      ),
-                      const Padding(
-                        padding: EdgeInsets.fromLTRB(
-                          AppSpacing.edge,
-                          0,
-                          AppSpacing.edge,
-                          AppSpacing.xl,
-                        ),
-                        child: Text(
-                          'MP3, M4A/AAC, WAV, FLAC, OGG/Opus',
-                          textAlign: TextAlign.center,
-                          style: metaText,
-                        ),
-                      ),
-                    ],
+                const SliverToBoxAdapter(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      AppSpacing.edge,
+                      AppSpacing.s,
+                      AppSpacing.edge,
+                      AppSpacing.xxl,
+                    ),
+                    child: Text(
+                      'MP3, M4A/AAC, WAV, FLAC, OGG/Opus',
+                      style: metaText,
+                    ),
                   ),
                 )
               else ...[
@@ -319,21 +313,20 @@ class _ImportPageState extends State<ImportPage> {
                     horizontal: AppSpacing.edge,
                     vertical: AppSpacing.s,
                   ),
-                  child: Row(
+                  child: OverflowBar(
+                    alignment: MainAxisAlignment.spaceBetween,
+                    overflowAlignment: OverflowBarAlignment.start,
+                    spacing: AppSpacing.s,
+                    overflowSpacing: AppSpacing.xs,
                     children: [
-                      Expanded(
-                        child: Text(
-                          _importing
-                              ? (_cancel
-                                    ? 'Finishing current file…'
-                                    : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
-                              : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
-                          style: metaText.copyWith(
-                            fontFeatures: tabularFigures,
-                          ),
-                        ),
+                      Text(
+                        _importing
+                            ? (_cancel
+                                  ? 'Finishing current file…'
+                                  : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
+                            : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
+                        style: metaText.copyWith(fontFeatures: tabularFigures),
                       ),
-                      const SizedBox(width: AppSpacing.s),
                       if (_importing)
                         OutlinedButton(
                           onPressed: _cancel
@@ -372,21 +365,22 @@ class _ImportPageState extends State<ImportPage> {
             AppSpacing.edge,
             AppSpacing.xl,
           ),
-          child: Row(
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: AppSpacing.m,
             children: [
-              Expanded(
-                child: FutureBuilder<int>(
-                  future: _storage,
-                  builder: (context, snapshot) => Text(
-                    '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
-                    style: metaText.copyWith(fontFeatures: tabularFigures),
-                  ),
+              FutureBuilder<int>(
+                future: _storage,
+                builder: (context, snapshot) => Text(
+                  '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
+                  style: metaText.copyWith(fontFeatures: tabularFigures),
                 ),
               ),
               TextButton(
                 onPressed: _busy || library.tracks.isEmpty ? null : _removeAll,
-                style: TextButton.styleFrom(foregroundColor: AppColors.error),
-                child: const Text('Remove all music'),
+                style: TextButton.styleFrom(foregroundColor: AppColors.muted),
+                child: const Text('Remove all'),
               ),
             ],
           ),
@@ -410,47 +404,24 @@ class _PendingFile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tags = file.tags;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.edge,
-            AppSpacing.m,
-            AppSpacing.m,
-            AppSpacing.m,
-          ),
-          child: Row(
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.edge,
+        AppSpacing.s,
+        AppSpacing.m,
+        AppSpacing.s,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      file.name,
-                      style: titleText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    const SizedBox(height: AppSpacing.xs),
-                    if (tags != null)
-                      Text(
-                        'Title: ${tags.title} · Artist: ${tags.artist} · '
-                        'Album: ${tags.album} · Genre: ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
-                        style: metaText,
-                      ),
-                    Text(
-                      [
-                        if (file.size > 0) fileSizeLabel(file.size),
-                        file.status.label,
-                        ?file.error,
-                      ].join(' · '),
-                      style: metaText.copyWith(
-                        color: file.status == ImportStatus.failed
-                            ? AppColors.error
-                            : AppColors.muted,
-                      ),
-                    ),
-                  ],
+                child: Text(
+                  file.name,
+                  style: titleText,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
               ),
               if (onEdit != null)
@@ -466,9 +437,28 @@ class _PendingFile extends StatelessWidget {
               ),
             ],
           ),
-        ),
-        const Divider(),
-      ],
+          if (tags != null) ...[
+            Text(
+              'Title: ${tags.title} · Artist: ${tags.artist} · '
+              'Album: ${tags.album} · Genre: ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
+              style: metaText,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+          ],
+          Text(
+            [
+              if (file.size > 0) fileSizeLabel(file.size),
+              file.status.label,
+              ?file.error,
+            ].join(' · '),
+            style: metaText.copyWith(
+              color: file.status == ImportStatus.failed
+                  ? AppColors.error
+                  : AppColors.muted,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -501,6 +491,9 @@ class _EditMetadataDialogState extends State<_EditMetadataDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Edit metadata'),
+    titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+    contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
+    actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
     scrollable: true,
     content: Column(
       mainAxisSize: MainAxisSize.min,

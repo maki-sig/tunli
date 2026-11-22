@@ -11,6 +11,8 @@ Future<void> openQueueSheet(BuildContext context) => showModalBottomSheet<void>(
   context: context,
   useSafeArea: true,
   isScrollControlled: true,
+  enableDrag: false,
+  sheetAnimationStyle: modalAnimation(context),
   builder: (context) => const QueueSheet(),
 );
 
@@ -45,16 +47,10 @@ class QueueSheet extends StatelessWidget {
                           children: [
                             Semantics(
                               header: true,
-                              child: Text(
-                                'Queue',
-                                style: TextStyle(
-                                  fontSize: 20,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
+                              child: Text('Queue', style: dialogTitle),
                             ),
                             Text(
-                              player.queueTitle,
+                              '${player.queueTitle} · ${countLabel(queue.length, 'track')}',
                               style: metaText,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
@@ -70,7 +66,6 @@ class QueueSheet extends StatelessWidget {
                     ],
                   ),
                 ),
-                const Divider(),
                 Expanded(
                   child: queue.isEmpty
                       ? const Center(
@@ -91,7 +86,6 @@ class QueueSheet extends StatelessWidget {
                           ),
                         ),
                 ),
-                const Divider(),
                 Align(
                   alignment: Alignment.centerRight,
                   child: Padding(
@@ -115,8 +109,8 @@ class QueueRow extends StatelessWidget {
   const QueueRow({
     super.key,
     required this.track,
-    required this.selected,
-    required this.playing,
+    this.selected = false,
+    this.playing = false,
     required this.onTap,
     this.onRemove,
   });
@@ -132,6 +126,7 @@ class QueueRow extends StatelessWidget {
         ? (playing ? AppColors.playing : AppColors.paused)
         : Colors.transparent,
     child: InkWell(
+      overlayColor: inkOverlay,
       onTap: onTap,
       child: SizedBox(
         height: 50,

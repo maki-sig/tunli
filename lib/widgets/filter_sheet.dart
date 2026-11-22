@@ -12,6 +12,7 @@ Future<TrackFilter?> showTrackFilters(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
+  sheetAnimationStyle: modalAnimation(context),
   builder: (_) =>
       _TrackFilters(filter: filter, genres: genres, artists: artists),
 );
@@ -24,6 +25,7 @@ Future<Set<String>?> showGenreFilters(
   context: context,
   isScrollControlled: true,
   useSafeArea: true,
+  sheetAnimationStyle: modalAnimation(context),
   builder: (_) {
     var chosen = current;
     return StatefulBuilder(
@@ -132,8 +134,7 @@ class _TrackFiltersState extends State<_TrackFilters> {
           ),
         ),
       ),
-      const Divider(),
-      const SizedBox(height: AppSpacing.l),
+      const SizedBox(height: AppSpacing.s),
       const Text('GENRE', style: sectionText),
       const SizedBox(height: AppSpacing.s),
       GenreChoices(
@@ -216,12 +217,9 @@ class _FilterLayout extends StatelessWidget {
             child: Row(
               children: [
                 Expanded(
-                  child: Text(
-                    title,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                    ),
+                  child: Semantics(
+                    header: true,
+                    child: Text(title, style: dialogTitle),
                   ),
                 ),
                 IconButton(
@@ -232,18 +230,25 @@ class _FilterLayout extends StatelessWidget {
               ],
             ),
           ),
-          const Divider(),
           Flexible(
             child: ListView(
               shrinkWrap: true,
               primary: false,
-              padding: const EdgeInsets.all(AppSpacing.edge),
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.edge,
+                AppSpacing.s,
+                AppSpacing.edge,
+                AppSpacing.s,
+              ),
               children: children,
             ),
           ),
           const Divider(),
           Padding(
-            padding: const EdgeInsets.all(AppSpacing.m),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.edge,
+              vertical: AppSpacing.s,
+            ),
             child: Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [

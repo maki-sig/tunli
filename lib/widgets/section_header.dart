@@ -9,27 +9,22 @@ class SectionHeader extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => Column(
-    children: [
-      Padding(
-        padding: const EdgeInsets.only(
-          left: AppSpacing.edge,
-          right: AppSpacing.m,
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(
+      left: AppSpacing.edge,
+      right: AppSpacing.edge,
+      bottom: AppSpacing.xs,
+    ),
+    child: Row(
+      children: [
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(label.toUpperCase(), style: sectionText),
+          ),
         ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Semantics(
-                header: true,
-                child: Text(label.toUpperCase(), style: sectionText),
-              ),
-            ),
-            ?trailing,
-          ],
-        ),
-      ),
-      if (trailing == null) const SizedBox(height: AppSpacing.s),
-      const Divider(),
-    ],
+        ?trailing,
+      ],
+    ),
   );
 }

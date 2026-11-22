@@ -54,6 +54,7 @@ class _HomeShellState extends State<HomeShell> {
     bottomNavigationBar: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        const Divider(),
         const MiniPlayer(),
         AppBottomNav(index: _index, onSelect: _select),
       ],

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:tunli/data/label_repair.dart';
 import 'package:tunli/data/library_store.dart';
+import 'package:tunli/models/track.dart';
 import 'package:tunli/state/library_controller.dart';
 
 import 'support/fixtures.dart';
@@ -31,6 +32,23 @@ void main() {
     expect(repairLegacyLabels(repaired), same(repaired));
     final classified = managed.copyWith(labelsFromFilename: false);
     expect(repairLegacyLabels(classified), same(classified));
+  });
+
+  test('uses the original name when a managed filename lost characters', () {
+    final track = Track.fromJson({
+      ...managed.toJson(),
+      'artist': 'Fragile!',
+      'filePath': p.join(
+        'music',
+        '1795321633198094_Fragile__-_Tatsuro_Yamashita.mp3',
+      ),
+      'sourceFingerprint': 'fragile! - tatsuro yamashita.mp3:1024',
+    });
+
+    final repaired = repairLegacyLabels(track);
+    expect(repaired.title, 'Fragile!');
+    expect(repaired.artist, 'Tatsuro Yamashita');
+    expect(repaired.labelsFromFilename, isTrue);
   });
 
   test('loading persists repaired legacy labels', () async {

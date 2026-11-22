@@ -12,7 +12,6 @@ import '../state/track_query.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/search_field.dart';
-import '../widgets/section_header.dart';
 import '../widgets/track_tile.dart';
 
 class TracksPage extends StatefulWidget {
@@ -104,10 +103,7 @@ class _TracksPageState extends State<TracksPage> {
                                 alignment: Alignment.centerLeft,
                                 child: Semantics(
                                   header: true,
-                                  child: const Text(
-                                    'Tracks',
-                                    style: displayText,
-                                  ),
+                                  child: const Text('Tracks', style: pageTitle),
                                 ),
                               ),
                             ),
@@ -144,63 +140,52 @@ class _TracksPageState extends State<TracksPage> {
                     horizontal: AppSpacing.edge,
                     vertical: AppSpacing.xs,
                   ),
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: SearchField(
-                            key: const ValueKey('tracks-search'),
-                            controller: _search,
-                            label: 'Search tracks',
-                            onChanged: _searchChanged,
-                          ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: SearchField(
+                          key: const ValueKey('tracks-search'),
+                          controller: _search,
+                          label: 'Search tracks',
+                          onChanged: _searchChanged,
                         ),
-                        const SizedBox(width: AppSpacing.s),
-                        DecoratedBox(
-                          decoration: BoxDecoration(
-                            border: Border.all(color: AppColors.line),
-                            borderRadius: AppRadius.small,
-                          ),
-                          child: IconButton(
-                            key: const ValueKey('tracks-filter'),
-                            tooltip: 'Filter and sort tracks',
-                            icon: Badge(
-                              isLabelVisible: _filter.activeCount > 0,
-                              backgroundColor: Colors.white,
-                              textColor: AppColors.background,
-                              label: Text('${_filter.activeCount}'),
-                              child: const Icon(Icons.tune_rounded, size: 21),
-                            ),
-                            onPressed: () async {
-                              final result = await showTrackFilters(
-                                context,
-                                _filter,
-                                library
-                                    .groups(GroupKind.genre)
-                                    .map((group) => group.name)
-                                    .toList(),
-                                library
-                                    .groups(GroupKind.artist)
-                                    .map((group) => group.name)
-                                    .toList(),
-                              );
-                              if (mounted && result != null) {
-                                _setFilter(result);
-                              }
-                            },
-                          ),
+                      ),
+                      const SizedBox(width: AppSpacing.s),
+                      IconButton(
+                        key: const ValueKey('tracks-filter'),
+                        style: searchActionStyle,
+                        tooltip: 'Filter and sort tracks',
+                        icon: Badge(
+                          isLabelVisible: _filter.activeCount > 0,
+                          backgroundColor: Colors.white,
+                          textColor: AppColors.background,
+                          label: Text('${_filter.activeCount}'),
+                          child: const Icon(Icons.tune_rounded, size: 21),
                         ),
-                      ],
-                    ),
+                        onPressed: () async {
+                          final result = await showTrackFilters(
+                            context,
+                            _filter,
+                            library
+                                .groups(GroupKind.genre)
+                                .map((group) => group.name)
+                                .toList(),
+                            library
+                                .groups(GroupKind.artist)
+                                .map((group) => group.name)
+                                .toList(),
+                          );
+                          if (mounted && result != null) {
+                            _setFilter(result);
+                          }
+                        },
+                      ),
+                    ],
                   ),
                 ),
                 if (!compact)
                   ActiveTrackFilters(filter: _filter, onChange: _setFilter),
-                if (tracks.isNotEmpty && !compact) ...[
-                  const SizedBox(height: AppSpacing.l),
-                  SectionHeader(countLabel(tracks.length, 'track')),
-                ],
+                const SizedBox(height: AppSpacing.s),
                 Expanded(
                   child: library.tracks.isEmpty
                       ? EmptyState(
@@ -224,12 +209,12 @@ class _TracksPageState extends State<TracksPage> {
                               'Try a different search or change your filters.',
                           actions: [
                             if (_query.isNotEmpty)
-                              TextButton(
+                              FilledButton(
                                 onPressed: _clearSearch,
                                 child: const Text('Clear search'),
-                              ),
-                            if (_filter.activeCount > 0)
-                              TextButton(
+                              )
+                            else if (_filter.activeCount > 0)
+                              FilledButton(
                                 onPressed: () => _setFilter(
                                   TrackFilter(
                                     sort: _filter.sort,

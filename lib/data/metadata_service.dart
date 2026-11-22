@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/constants.dart';
+import 'filename_labels.dart';
 
 class TrackMetadata {
   const TrackMetadata({
@@ -64,32 +65,17 @@ String? _nonEmpty(String? value) {
   String cleaned,
   String? parent,
 ) {
-  final separator = cleaned.indexOf(' - ');
-  if (separator < 0) {
+  final split = splitFilenameLabels(cleaned);
+  if (split == null) {
     return (title: cleaned, artist: 'Unknown artist');
   }
 
-  final left = cleaned.substring(0, separator).trim();
-  final right = cleaned.substring(separator + 3).trim();
-  if (left.isEmpty || right.isEmpty) {
-    return (title: cleaned, artist: 'Unknown artist');
-  }
-
+  final (:left, :right) = split;
   final folder = parent?.trim().toLowerCase();
-  final leftIsArtist = folder != null && folder == left.toLowerCase();
-  final rightIsArtist = folder != null && folder == right.toLowerCase();
-
-  // Artist/.../07. Atlas - Last Song.mp3
-  if (leftIsArtist && !rightIsArtist) {
+  if (folder == left.toLowerCase() && folder != right.toLowerCase()) {
     return (title: right, artist: left);
   }
 
-  // Tatsuro Yamashita/.../Fragile - Tatsuro Yamashita.mp3
-  if (rightIsArtist && !leftIsArtist) {
-    return (title: left, artist: right);
-  }
-
-  // No folder signal: use the library's convention.
   return (title: left, artist: right);
 }
 
@@ -102,30 +88,26 @@ TrackMetadata _readTags((String, String, bool) input) {
     // Unsupported or damaged tags can still leave a playable audio file.
   }
   final basename = p.basenameWithoutExtension(name);
-  final cleaned = basename
-      .replaceFirst(RegExp(r'^\d{1,3}[ ._-]+'), '')
-      .replaceAll('_', ' ')
-      .trim();
   final parent = desktop ? p.basename(p.dirname(path)) : null;
   final tagDuration = tags?.duration ?? Duration.zero;
-  final labels = _filenameLabels(cleaned, parent);
+  final taggedTitle = _nonEmpty(tags?.title);
+  final taggedArtist = _nonEmpty(tags?.artist);
+  final labels = _filenameLabels(cleanFilenameLabels(basename), parent);
 
   return TrackMetadata(
     title:
-        _nonEmpty(tags?.title) ??
+        taggedTitle ??
         _nonEmpty(labels.title) ??
         _nonEmpty(basename) ??
         'Unknown title',
-    artist:
-        _nonEmpty(tags?.artist) ?? _nonEmpty(labels.artist) ?? 'Unknown artist',
+    artist: taggedArtist ?? labels.artist,
     album: _nonEmpty(tags?.album) ?? _nonEmpty(parent) ?? 'Imported',
     albumArtist: _nonEmpty(tags?.albumArtist),
     genre: _nonEmpty(tags?.genres.firstOrNull) ?? 'Uncategorized',
     duration: tagDuration > Duration.zero ? tagDuration : Duration.zero,
     trackNumber: tags?.trackNumber,
     year: tags?.year?.year,
-    labelsFromFilename:
-        _nonEmpty(tags?.title) == null || _nonEmpty(tags?.artist) == null,
+    labelsFromFilename: taggedTitle == null || taggedArtist == null,
   );
 }
 

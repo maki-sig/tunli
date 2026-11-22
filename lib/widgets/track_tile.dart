@@ -37,7 +37,11 @@ class _TrackTileState extends State<TrackTile> {
       case _TrackAction.remove:
         final confirmed = await showDialog<bool>(
           context: context,
+          animationStyle: modalAnimation(context),
           builder: (context) => AlertDialog(
+            titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
+            actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             title: const Text('Remove track?'),
             content: Text('Remove “${track.title}” from your Tunli library?'),
             actions: [
@@ -75,10 +79,11 @@ class _TrackTileState extends State<TrackTile> {
               ? (active ? AppColors.playing : AppColors.paused)
               : Colors.transparent,
           child: InkWell(
+            overlayColor: inkOverlay,
             onTap: widget.onPlay,
             onLongPress: () => _menu.currentState?.showButtonMenu(),
             child: SizedBox(
-              height: 72,
+              height: 68,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.edge,
@@ -120,12 +125,16 @@ class _TrackTileState extends State<TrackTile> {
                     PopupMenuButton<_TrackAction>(
                       key: _menu,
                       tooltip: 'Options for ${track.title}',
-                      icon: const Icon(
-                        Icons.more_vert,
-                        size: 20,
-                        color: AppColors.muted,
+                      icon: const Icon(Icons.more_vert, size: 20),
+                      style: const ButtonStyle(
+                        foregroundColor: WidgetStateProperty<Color?>.fromMap({
+                          WidgetState.focused: AppColors.text,
+                          WidgetState.hovered: AppColors.text,
+                          WidgetState.any: AppColors.muted,
+                        }),
                       ),
                       padding: EdgeInsets.zero,
+                      popUpAnimationStyle: modalAnimation(context),
                       onSelected: _select,
                       itemBuilder: (context) => [
                         const PopupMenuItem(

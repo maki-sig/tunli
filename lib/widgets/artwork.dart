@@ -22,7 +22,7 @@ class Artwork extends StatelessWidget {
       0,
       (value, code) => (31 * value + code) % 997,
     );
-    final gray = 35 + hash % 30;
+    final gray = 29 + hash % 14;
     final letters = label
         .trim()
         .split(RegExp(r'\s+'))
@@ -32,39 +32,17 @@ class Artwork extends StatelessWidget {
         .join();
     final fallback = ColoredBox(
       color: Color.fromARGB(255, gray, gray, gray),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Align(
-            alignment: Alignment.bottomCenter,
-            child: FractionallySizedBox(
-              heightFactor: .30,
-              widthFactor: 1,
-              child: ColoredBox(
-                color: Color.fromARGB(255, gray - 15, gray - 15, gray - 15),
-              ),
-            ),
+      child: Center(
+        child: Text(
+          letters.isEmpty ? '♪' : letters,
+          textScaler: TextScaler.noScaling,
+          style: TextStyle(
+            color: AppColors.muted,
+            fontSize: size * .27,
+            fontWeight: FontWeight.w600,
+            letterSpacing: size * .025,
           ),
-          Align(
-            alignment: const Alignment(-.64, -.1),
-            child: Text(
-              letters.isEmpty ? '♪' : letters,
-              textScaler: TextScaler.noScaling,
-              style: TextStyle(
-                color: AppColors.text,
-                fontSize: size * .30,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-          Align(
-            alignment: const Alignment(-.65, .72),
-            child: FractionallySizedBox(
-              widthFactor: .54,
-              child: Container(height: 1, color: AppColors.muted),
-            ),
-          ),
-        ],
+        ),
       ),
     );
     final file = path;

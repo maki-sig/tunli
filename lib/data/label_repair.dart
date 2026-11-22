@@ -1,36 +1,48 @@
 import 'package:path/path.dart' as p;
 
 import '../models/track.dart';
+import 'filename_labels.dart';
 
 Track repairLegacyLabels(Track track) {
   if (track.labelsFromFilename != null) return track;
 
-  final source = _embeddedFilename(track);
-  if (source == null) return track.copyWith(labelsFromFilename: false);
-
-  final cleaned = _clean(source);
-  final split = _split(cleaned);
-  if (split == null) return track.copyWith(labelsFromFilename: false);
-
-  final (:left, :right) = split;
-  final matchesOldParser =
-      _same(track.title, right) && _same(track.artist, left);
   final likelyFilenameFallback =
-      matchesOldParser &&
       track.genre == 'Uncategorized' &&
       track.artPath == null &&
       track.albumArtist == null &&
       track.trackNumber == null &&
       (track.year == null || track.year == 0);
 
-  if (!likelyFilenameFallback) {
-    return track.copyWith(labelsFromFilename: false);
+  if (likelyFilenameFallback) {
+    final managed = _managedFilename(track);
+    final managedLabels = managed == null
+        ? null
+        : _matchingLabels(track, managed);
+    if (managedLabels case (:final left, :final right)) {
+      return track.copyWith(
+        title: left,
+        artist: right,
+        labelsFromFilename: true,
+      );
+    }
+    // The managed name can lose characters or be shortened during import.
+    // Use the original name for comparison and retain the saved labels' casing.
+    final fingerprint = track.sourceFingerprint;
+    final colon = fingerprint.lastIndexOf(':');
+    final name = colon < 0 ? fingerprint : fingerprint.substring(0, colon);
+    if (_matchingLabels(track, p.basenameWithoutExtension(name)) != null) {
+      return track.copyWith(
+        title: track.artist,
+        artist: track.title,
+        labelsFromFilename: true,
+      );
+    }
   }
 
-  return track.copyWith(title: left, artist: right, labelsFromFilename: true);
+  return track.copyWith(labelsFromFilename: false);
 }
 
-String? _embeddedFilename(Track track) {
+String? _managedFilename(Track track) {
   final base = p.basenameWithoutExtension(track.filePath);
   final separator = base.indexOf('_');
   if (separator > 0) {
@@ -41,24 +53,15 @@ String? _embeddedFilename(Track track) {
     }
   }
 
-  final fingerprint = track.sourceFingerprint;
-  final colon = fingerprint.lastIndexOf(':');
-  final name = colon < 0 ? fingerprint : fingerprint.substring(0, colon);
-  return name.isEmpty ? null : p.basenameWithoutExtension(name);
+  return null;
 }
 
-String _clean(String name) => name
-    .replaceFirst(RegExp(r'^\d{1,3}[ ._-]+'), '')
-    .replaceAll('_', ' ')
-    .trim();
-
-({String left, String right})? _split(String cleaned) {
-  final separator = cleaned.indexOf(' - ');
-  if (separator < 0) return null;
-  final left = cleaned.substring(0, separator).trim();
-  final right = cleaned.substring(separator + 3).trim();
-  if (left.isEmpty || right.isEmpty) return null;
-  return (left: left, right: right);
+({String left, String right})? _matchingLabels(Track track, String name) {
+  final split = splitFilenameLabels(cleanFilenameLabels(name));
+  if (split == null) return null;
+  return _same(track.title, split.right) && _same(track.artist, split.left)
+      ? split
+      : null;
 }
 
 bool _same(String a, String b) =>

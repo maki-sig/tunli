@@ -14,9 +14,9 @@ class SeekBar extends StatefulWidget {
     this.semanticsLabel = 'Playback position',
     this.keyboardStep = .05,
     this.trackHeight = 3,
-    this.hitHeight = 28,
+    this.hitHeight = controlHeight,
     this.color = Colors.white,
-    this.trackColor = AppColors.line,
+    this.trackColor = AppColors.lineStrong,
   });
 
   final double progress, keyboardStep, trackHeight, hitHeight;
@@ -60,37 +60,39 @@ class _SeekBarState extends State<SeekBar> {
   }
 
   @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final width = constraints.maxWidth;
-      double valueAt(Offset position) =>
-          width > 0 ? _safe(position.dx / width) : 0;
-      final bar = SizedBox(
-        height: widget.hitHeight,
-        child: Center(
-          child: SizedBox(
-            height: widget.trackHeight,
-            width: double.infinity,
-            child: CustomPaint(
-              painter: _SeekBarPainter(
-                progress: _progress,
-                color: widget.color,
-                trackColor: _focused ? AppColors.muted : widget.trackColor,
+  Widget build(BuildContext context) => Semantics(
+    container: true,
+    slider: true,
+    enabled: _interactive,
+    label: widget.semanticsLabel,
+    value: _percent(_progress),
+    increasedValue: _interactive ? _percent(_progress + .05) : null,
+    decreasedValue: _interactive ? _percent(_progress - .05) : null,
+    onIncrease: _interactive ? () => _commit(_progress + .05) : null,
+    onDecrease: _interactive ? () => _commit(_progress - .05) : null,
+    child: LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        double valueAt(Offset position) =>
+            width > 0 ? _safe(position.dx / width) : 0;
+        final bar = SizedBox(
+          height: widget.hitHeight,
+          child: Center(
+            child: SizedBox(
+              height: widget.trackHeight,
+              width: double.infinity,
+              child: CustomPaint(
+                painter: _SeekBarPainter(
+                  progress: _progress,
+                  color: widget.color,
+                  trackColor: _focused ? AppColors.muted : widget.trackColor,
+                ),
               ),
             ),
           ),
-        ),
-      );
-      if (!_interactive) return bar;
-      return Semantics(
-        slider: true,
-        label: widget.semanticsLabel,
-        value: _percent(_progress),
-        increasedValue: _percent(_progress + .05),
-        decreasedValue: _percent(_progress - .05),
-        onIncrease: () => _commit(_progress + .05),
-        onDecrease: () => _commit(_progress - .05),
-        child: Focus(
+        );
+        if (!_interactive) return bar;
+        return Focus(
           focusNode: _focus,
           onFocusChange: (value) => setState(() => _focused = value),
           onKeyEvent: (_, event) {
@@ -133,9 +135,9 @@ class _SeekBarState extends State<SeekBar> {
             onHorizontalDragCancel: _cancel,
             child: bar,
           ),
-        ),
-      );
-    },
+        );
+      },
+    ),
   );
 }
 

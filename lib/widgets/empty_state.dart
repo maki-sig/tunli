@@ -19,7 +19,7 @@ class EmptyState extends StatelessWidget {
   Widget build(BuildContext context) => Center(
     child: SingleChildScrollView(
       padding: const EdgeInsets.symmetric(
-        vertical: AppSpacing.xxl,
+        vertical: AppSpacing.xl,
         horizontal: AppSpacing.edge,
       ),
       child: Column(
@@ -27,9 +27,8 @@ class EmptyState extends StatelessWidget {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: AppColors.surface,
+              color: AppColors.raised,
               borderRadius: AppRadius.standard,
-              border: Border.all(color: AppColors.line),
             ),
             child: SizedBox.square(
               dimension: 56,
@@ -37,13 +36,20 @@ class EmptyState extends StatelessWidget {
             ),
           ),
           const SizedBox(height: AppSpacing.l),
-          Text(title, style: titleText, textAlign: TextAlign.center),
+          Semantics(
+            header: true,
+            child: Text(title, style: titleText, textAlign: TextAlign.center),
+          ),
           const SizedBox(height: AppSpacing.xs),
-          Text(message, style: metaText, textAlign: TextAlign.center),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 320),
+            child: Text(message, style: metaText, textAlign: TextAlign.center),
+          ),
           if (actions.isNotEmpty) const SizedBox(height: AppSpacing.l),
           Wrap(
             alignment: WrapAlignment.center,
             spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
             children: actions,
           ),
         ],

@@ -32,7 +32,7 @@ class LibraryController extends ChangeNotifier {
   Duration get totalDuration =>
       _tracks.fold(Duration.zero, (sum, track) => sum + track.duration);
 
-  Future<void> load() async {
+  Future<void> load() => _serialize(() async {
     try {
       final loaded = await store.load();
       final repaired = <Track>[];
@@ -47,13 +47,14 @@ class LibraryController extends ChangeNotifier {
         try {
           await store.save(repaired);
         } catch (_) {
+          _dirty = true;
           reportWarning('The repaired library could not be saved.');
         }
       }
     } catch (_) {
       reportWarning('The saved library could not be opened.');
     }
-  }
+  });
 
   Future<int> storageUsage() async {
     final snapshot = tracks;

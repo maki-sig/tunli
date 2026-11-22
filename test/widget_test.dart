@@ -129,7 +129,7 @@ void main() {
     expect(find.byKey(const ValueKey('mini-player')), findsNothing);
     await tester.tap(find.text('Import music'));
     await tester.pumpAndSettle();
-    expect(find.text('Bring your own music'), findsOneWidget);
+    expect(find.text('Files stay on this device.'), findsOneWidget);
     await _nav(tester, 'Library');
     expect(find.text('Your library is empty'), findsOneWidget);
     await _nav(tester, 'Tracks');
@@ -200,7 +200,7 @@ void main() {
       await _nav(tester, 'Import');
       expect(mini, findsOneWidget);
       await _openPlayer(tester, a.title);
-      expect(find.text('NOW PLAYING'), findsOneWidget);
+      expect(find.text('Now playing'), findsOneWidget);
       final bar = find.byKey(const ValueKey('full-player-progress'));
       expect(tester.widget<SeekBar>(bar).progress, .5);
       expect(tester.getSemantics(bar).value, '50 percent');
@@ -308,6 +308,14 @@ void main() {
   testWidgets('import waits for metadata, marks duplicates and accepts edits', (
     tester,
   ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+    });
     late _FakeImport importer;
     final app = await _pumpApp(
       tester,
@@ -316,7 +324,7 @@ void main() {
       onImporter: (value) => importer = value,
     );
     await _nav(tester, 'Import');
-    await tester.tap(find.text('Choose audio files'));
+    await tester.tap(find.text('Choose files'));
     await tester.pump();
     expect(find.text('Fresh.wav'), findsNWidgets(2));
     final disabled = find.widgetWithText(FilledButton, 'Import 0 tracks');
@@ -386,7 +394,10 @@ void main() {
         ),
         findsNothing,
       );
-      expect(find.text('View all'), findsOneWidget);
+      expect(find.text('View all').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('View all'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Close queue').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -416,5 +427,32 @@ void main() {
       tester.getSize(find.byKey(const ValueKey('library-sort'))).height,
       moreOrLessEquals(librarySearch),
     );
+  });
+
+  testWidgets('keyboard focus traverses search, filter and sort', (
+    tester,
+  ) async {
+    await _pumpApp(tester, [a, b, c]);
+    await _nav(tester, 'Library');
+    final search = tester.widget<TextField>(find.byType(TextField));
+    for (var i = 0; i < 5 && !search.focusNode!.hasFocus; i++) {
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+    }
+    expect(search.focusNode!.hasFocus, isTrue);
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('Filter by genre'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pumpAndSettle();
+    expect(find.text('A–Z'), findsOneWidget);
   });
 }

@@ -132,7 +132,7 @@ class _LibraryPageState extends State<LibraryPage> {
                     const SizedBox(height: AppSpacing.xl),
                     Semantics(
                       header: true,
-                      child: Text('Library', style: displayText),
+                      child: Text('Library', style: pageTitle),
                     ),
                     const SizedBox(height: AppSpacing.l),
                   ],
@@ -156,74 +156,73 @@ class _LibraryPageState extends State<LibraryPage> {
                       ),
                     ),
                   const SizedBox(height: AppSpacing.s),
-                  IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Expanded(
-                          child: SearchField(
-                            key: ValueKey('library-search-${_kind.name}'),
-                            controller: tab.controller,
-                            label: 'Search ${_kind.plural.toLowerCase()}',
-                            onChanged: (value) => _updateSearch(tab, value),
-                          ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: SearchField(
+                          key: ValueKey('library-search-${_kind.name}'),
+                          controller: tab.controller,
+                          label: 'Search ${_kind.plural.toLowerCase()}',
+                          onChanged: (value) => _updateSearch(tab, value),
                         ),
+                      ),
+                      const SizedBox(width: AppSpacing.s),
+                      if (_kind != GroupKind.genre)
+                        IconButton(
+                          key: const ValueKey('library-filter'),
+                          style: searchActionStyle,
+                          tooltip: 'Filter library by genre',
+                          icon: Badge(
+                            isLabelVisible: tab.genres.isNotEmpty,
+                            backgroundColor: Colors.white,
+                            textColor: AppColors.background,
+                            label: Text('${tab.genres.length}'),
+                            child: const Icon(Icons.tune_rounded, size: 21),
+                          ),
+                          onPressed: () async {
+                            final result = await showGenreFilters(
+                              context,
+                              tab.genres,
+                              library
+                                  .groups(GroupKind.genre)
+                                  .map((group) => group.name)
+                                  .toList(),
+                            );
+                            if (mounted && result != null) {
+                              setState(() => tab.genres = result);
+                            }
+                          },
+                        ),
+                      if (_kind != GroupKind.genre)
                         const SizedBox(width: AppSpacing.xs),
-                        if (_kind != GroupKind.genre)
-                          IconButton(
-                            key: const ValueKey('library-filter'),
-                            tooltip: 'Filter library by genre',
-                            icon: Badge(
-                              isLabelVisible: tab.genres.isNotEmpty,
-                              backgroundColor: Colors.white,
-                              textColor: AppColors.background,
-                              label: Text('${tab.genres.length}'),
-                              child: const Icon(Icons.tune_rounded, size: 21),
-                            ),
-                            onPressed: () async {
-                              final result = await showGenreFilters(
-                                context,
-                                tab.genres,
-                                library
-                                    .groups(GroupKind.genre)
-                                    .map((group) => group.name)
-                                    .toList(),
-                              );
-                              if (mounted && result != null) {
-                                setState(() => tab.genres = result);
-                              }
-                            },
-                          ),
-                        PopupMenuButton<bool>(
-                          key: const ValueKey('library-sort'),
-                          padding: EdgeInsets.zero,
-                          tooltip: 'Sort ${_kind.plural.toLowerCase()}',
-                          initialValue: tab.descending,
-                          icon: const Icon(
-                            Icons.sort_by_alpha_rounded,
-                            size: 21,
-                          ),
-                          onSelected: (value) =>
-                              setState(() => tab.descending = value),
-                          itemBuilder: (context) => const [
-                            PopupMenuItem(value: false, child: Text('A–Z')),
-                            PopupMenuItem(value: true, child: Text('Z–A')),
-                          ],
-                        ),
-                      ],
-                    ),
+                      PopupMenuButton<bool>(
+                        key: const ValueKey('library-sort'),
+                        popUpAnimationStyle: modalAnimation(context),
+                        style: searchActionStyle,
+                        padding: EdgeInsets.zero,
+                        tooltip: 'Sort ${_kind.plural.toLowerCase()}',
+                        initialValue: tab.descending,
+                        icon: const Icon(Icons.sort_by_alpha_rounded, size: 21),
+                        onSelected: (value) =>
+                            setState(() => tab.descending = value),
+                        itemBuilder: (context) => const [
+                          PopupMenuItem(value: false, child: Text('A–Z')),
+                          PopupMenuItem(value: true, child: Text('Z–A')),
+                        ],
+                      ),
+                    ],
                   ),
                 ],
               ),
             ),
             const SizedBox(height: AppSpacing.m),
-            const Divider(),
             Expanded(
               child: library.tracks.isEmpty
                   ? EmptyState(
                       icon: Icons.library_music_outlined,
                       title: 'Your library is empty',
-                      message: 'Imported music will appear here by artist, album, and genre.',
+                      message:
+                          'Import music to browse by artist, album, or genre.',
                       actions: [
                         FilledButton(
                           onPressed: widget.openImport,
@@ -237,7 +236,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       title: 'No matching ${_kind.plural.toLowerCase()}',
                       message: 'Try a different search or clear your filters.',
                       actions: [
-                        TextButton(
+                        FilledButton(
                           onPressed: () {
                             tab.controller.clear();
                             _updateSearch(tab, '');
@@ -257,7 +256,12 @@ class _LibraryPageState extends State<LibraryPage> {
                         if (_kind == GroupKind.album && size.maxWidth < 640) {
                           return GridView.builder(
                             key: const PageStorageKey('library-album-grid'),
-                            padding: const EdgeInsets.all(AppSpacing.edge),
+                            padding: const EdgeInsets.fromLTRB(
+                              AppSpacing.edge,
+                              AppSpacing.xs,
+                              AppSpacing.edge,
+                              AppSpacing.edge,
+                            ),
                             keyboardDismissBehavior:
                                 ScrollViewKeyboardDismissBehavior.onDrag,
                             gridDelegate:
@@ -265,7 +269,12 @@ class _LibraryPageState extends State<LibraryPage> {
                                   crossAxisCount: 2,
                                   crossAxisSpacing: AppSpacing.m,
                                   mainAxisSpacing: AppSpacing.m,
-                                  mainAxisExtent: (size.maxWidth - 52) / 2 + 76,
+                                  mainAxisExtent:
+                                      (size.maxWidth -
+                                              AppSpacing.edge * 2 -
+                                              AppSpacing.m) /
+                                          2 +
+                                      60,
                                 ),
                             itemCount: ordered.length,
                             itemBuilder: (context, index) => _AlbumCard(
@@ -302,29 +311,28 @@ class _GroupRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
+    overlayColor: inkOverlay,
     onTap: onTap,
-    child: Padding(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.edge,
-        vertical: AppSpacing.s,
-      ),
-      child: SizedBox(
-        height: group.kind == GroupKind.genre ? 44 : 48,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.edge,
+          vertical: AppSpacing.xs,
+        ),
         child: Row(
           children: [
             if (group.kind != GroupKind.genre) ...[
               Artwork(
                 label: group.name,
-                size: 48,
-                path: group.kind == GroupKind.album
-                    ? group.tracks.first.artPath
-                    : null,
+                size: 40,
+                path: group.tracks.first.artPath,
               ),
               const SizedBox(width: AppSpacing.m),
             ],
             Expanded(
               child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
@@ -362,6 +370,7 @@ class _AlbumCard extends StatelessWidget {
       final track = group.tracks.first;
       return InkWell(
         borderRadius: AppRadius.standard,
+        overlayColor: inkOverlay,
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -379,15 +388,10 @@ class _AlbumCard extends StatelessWidget {
               overflow: TextOverflow.ellipsis,
             ),
             Text(
-              track.albumArtist ?? track.artist,
+              '${track.albumArtist ?? track.artist} · ${countLabel(group.tracks.length, 'track')}',
               style: metaText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-            ),
-            Text(
-              countLabel(group.tracks.length, 'track'),
-              style: metaText,
-              maxLines: 1,
             ),
           ],
         ),

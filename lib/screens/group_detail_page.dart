@@ -12,7 +12,6 @@ import '../state/track_query.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/search_field.dart';
-import '../widgets/section_header.dart';
 import '../widgets/track_tile.dart';
 
 class GroupDetailPage extends StatefulWidget {
@@ -74,6 +73,29 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
         shuffle: shuffle,
       ),
     );
+    final showSearch = group.tracks.length > 8 || _search.text.isNotEmpty;
+    final sortMenu = PopupMenuButton<TrackSort>(
+      tooltip: 'Sort group tracks',
+      popUpAnimationStyle: modalAnimation(context),
+      style: showSearch ? searchActionStyle : null,
+      padding: EdgeInsets.zero,
+      icon: const Icon(Icons.sort_rounded, size: 21),
+      initialValue: _sort,
+      onSelected: (sort) => setState(() => _sort = sort),
+      itemBuilder: (context) => [
+        if (group.kind == GroupKind.album)
+          const PopupMenuItem(
+            value: TrackSort.album,
+            child: Text('Track number'),
+          ),
+        for (final sort in [
+          TrackSort.title,
+          TrackSort.artist,
+          TrackSort.duration,
+        ])
+          PopupMenuItem(value: sort, child: Text(sort.label)),
+      ],
+    );
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -100,25 +122,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                       style: sectionText,
                     ),
                   ),
-                  PopupMenuButton<TrackSort>(
-                    tooltip: 'Sort group tracks',
-                    icon: const Icon(Icons.sort_rounded),
-                    initialValue: _sort,
-                    onSelected: (sort) => setState(() => _sort = sort),
-                    itemBuilder: (context) => [
-                      if (group.kind == GroupKind.album)
-                        const PopupMenuItem(
-                          value: TrackSort.album,
-                          child: Text('Track number'),
-                        ),
-                      for (final sort in [
-                        TrackSort.title,
-                        TrackSort.artist,
-                        TrackSort.duration,
-                      ])
-                        PopupMenuItem(value: sort, child: Text(sort.label)),
-                    ],
-                  ),
+                  if (!showSearch) sortMenu,
                 ],
               ),
             ),
@@ -148,7 +152,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                             header: true,
                             child: Text(
                               group.name,
-                              style: displayText,
+                              style: pageTitle,
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -194,7 +198,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                   ],
                 ),
               ),
-            if (group.tracks.length > 8 || _search.text.isNotEmpty)
+            if (showSearch)
               Padding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpacing.edge,
@@ -202,13 +206,21 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                   AppSpacing.edge,
                   AppSpacing.m,
                 ),
-                child: SearchField(
-                  controller: _search,
-                  label: 'Search group tracks',
-                  onChanged: _searchChanged,
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: SearchField(
+                        controller: _search,
+                        label: 'Search group tracks',
+                        onChanged: _searchChanged,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.s),
+                    sortMenu,
+                  ],
                 ),
               ),
-            if (!compact) const SectionHeader('Tracks') else const Divider(),
+            const SizedBox(height: AppSpacing.s),
             Expanded(
               child: tracks.isEmpty
                   ? EmptyState(
@@ -216,7 +228,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                       title: 'No matching tracks',
                       message: 'Try a different search.',
                       actions: [
-                        TextButton(
+                        FilledButton(
                           onPressed: () {
                             _search.clear();
                             _searchChanged('');
