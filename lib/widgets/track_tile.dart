@@ -5,9 +5,10 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/track.dart';
 import 'artwork.dart';
+import 'edit_track_details_dialog.dart';
 import 'playing_indicator.dart';
 
-enum _TrackAction { play, playNext, queue, favorite, remove }
+enum _TrackAction { play, playNext, queue, favorite, edit, remove }
 
 class TrackTile extends StatefulWidget {
   const TrackTile({super.key, required this.track, required this.onPlay});
@@ -34,6 +35,24 @@ class _TrackTileState extends State<TrackTile> {
         await scope.player.addToQueue(track);
       case _TrackAction.favorite:
         await scope.library.toggleFavorite(track.id);
+      case _TrackAction.edit:
+        await showEditTrackDetailsDialog(
+          context,
+          track,
+          onSave: (edit) => scope.library.updateTrackDetails(
+            track.id,
+            title: edit.title,
+            artist: edit.artist,
+            album: edit.album,
+            albumArtist: edit.albumArtist,
+            genre: edit.genre,
+            year: edit.year,
+            trackNumber: edit.trackNumber,
+            newArtBytes: edit.newArtBytes,
+            newArtExtension: edit.newArtExtension,
+            removeArt: edit.removeArt,
+          ),
+        );
       case _TrackAction.remove:
         final confirmed = await showDialog<bool>(
           context: context,
@@ -122,6 +141,7 @@ class _TrackTileState extends State<TrackTile> {
                           : clockTime(track.duration),
                       style: metaText.copyWith(fontFeatures: tabularFigures),
                     ),
+                    const SizedBox(width: AppSpacing.xs),
                     PopupMenuButton<_TrackAction>(
                       key: _menu,
                       tooltip: 'Options for ${track.title}',
@@ -154,6 +174,10 @@ class _TrackTileState extends State<TrackTile> {
                           child: Text(
                             track.favorite ? 'Unfavorite' : 'Favorite',
                           ),
+                        ),
+                        const PopupMenuItem(
+                          value: _TrackAction.edit,
+                          child: Text('Edit details'),
                         ),
                         const PopupMenuItem(
                           value: _TrackAction.remove,

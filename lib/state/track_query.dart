@@ -5,8 +5,12 @@ import '../models/track_group.dart';
 int compareLabels(String a, String b) =>
     a.toLowerCase().compareTo(b.toLowerCase());
 
-int _trackNumber(Track a, Track b) =>
-    (a.trackNumber ?? (1 << 31)).compareTo(b.trackNumber ?? (1 << 31));
+int _trackNumber(Track a, Track b) {
+  final first = a.trackNumber;
+  final second = b.trackNumber;
+  if (first == null) return second == null ? 0 : 1;
+  return second == null ? -1 : first.compareTo(second);
+}
 
 List<Track> queryTracks(List<Track> tracks, String query, TrackFilter filter) {
   final tokens = query.toLowerCase().trim().split(RegExp(r'\s+'));

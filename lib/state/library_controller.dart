@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 
+import '../core/artwork_format.dart';
 import '../data/label_repair.dart';
 import '../data/library_store.dart';
 import '../models/track.dart';
@@ -19,6 +20,7 @@ class LibraryController extends ChangeNotifier {
   Future<void> _pending = Future.value();
   bool _disposed = false;
   bool _dirty = false;
+  int _artRevision = 0;
   String? _warning;
 
   Future<void> Function(Set<String> ids)? onTracksRemoved;
@@ -90,6 +92,111 @@ class LibraryController extends ChangeNotifier {
         ? track.copyWith(duration: value)
         : track,
   );
+
+  Future<void> updateMetadata(
+    String id, {
+    required String title,
+    required String artist,
+    required String album,
+    String? albumArtist,
+    required String genre,
+    int? year,
+    int? trackNumber,
+  }) => updateTrackDetails(
+    id,
+    title: title,
+    artist: artist,
+    album: album,
+    albumArtist: albumArtist,
+    genre: genre,
+    year: year,
+    trackNumber: trackNumber,
+  );
+
+  Future<void> updateTrackDetails(
+    String id, {
+    required String title,
+    required String artist,
+    required String album,
+    String? albumArtist,
+    required String genre,
+    int? year,
+    int? trackNumber,
+    Uint8List? newArtBytes,
+    String? newArtExtension,
+    bool removeArt = false,
+  }) => _serialize(() async {
+    final track = _byId[id];
+    if (track == null) return;
+
+    final trimmedAlbumArtist = albumArtist?.trim();
+    var updated = track.copyWith(
+      title: title,
+      artist: artist,
+      album: album,
+      albumArtist: trimmedAlbumArtist,
+      clearAlbumArtist:
+          trimmedAlbumArtist == null || trimmedAlbumArtist.isEmpty,
+      genre: genre,
+      year: year,
+      clearYear: year == null,
+      trackNumber: trackNumber,
+      clearTrackNumber: trackNumber == null,
+      clearArtPath: removeArt,
+      labelsFromFilename: false,
+    );
+    if (newArtBytes == null && _sameDetails(track, updated)) return;
+
+    String? newArtPath;
+    if (newArtBytes != null) {
+      final extension = artworkExtension(newArtBytes);
+      if (extension == null ||
+          (newArtExtension != null && extension != newArtExtension)) {
+        throw const FormatException('Choose a JPG or PNG up to 5 MB.');
+      }
+      final revision = DateTime.now().microsecondsSinceEpoch;
+      newArtPath = await store.writeArt(
+        newArtBytes,
+        '${id}_art_${revision}_${_artRevision++}',
+        extension,
+      );
+      updated = updated.copyWith(artPath: newArtPath);
+    }
+    final next = [for (final item in _tracks) item.id == id ? updated : item];
+    try {
+      await store.save(next);
+    } catch (_) {
+      if (newArtPath != null) await _deleteUnusedCover(newArtPath);
+      rethrow;
+    }
+    _writeTimer?.cancel();
+    _dirty = false;
+    _replace(next);
+    final oldArt = track.artPath;
+    if (oldArt != null && oldArt != updated.artPath) {
+      await _deleteUnusedCover(oldArt);
+    }
+  });
+
+  Future<void> _deleteUnusedCover(String path) async {
+    if (_tracks.any((track) => track.artPath == path)) return;
+    try {
+      await store.deleteManagedFiles(art: path);
+    } catch (_) {
+      reportWarning('An unused cover could not be removed from storage.');
+    }
+  }
+
+  bool _sameDetails(Track a, Track b) =>
+      a.title == b.title &&
+      a.artist == b.artist &&
+      a.album == b.album &&
+      a.albumArtist == b.albumArtist &&
+      a.genre == b.genre &&
+      a.year == b.year &&
+      a.trackNumber == b.trackNumber &&
+      a.artPath == b.artPath &&
+      a.labelsFromFilename == b.labelsFromFilename;
 
   Future<void> _edit(String id, Track Function(Track) change) =>
       _serialize(() async {

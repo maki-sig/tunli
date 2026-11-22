@@ -424,12 +424,14 @@ class _PendingFile extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
-              if (onEdit != null)
+              if (onEdit != null) ...[
                 IconButton(
                   tooltip: 'Edit metadata for ${file.name}',
                   onPressed: onEdit,
                   icon: const Icon(Icons.edit_outlined, size: 20),
                 ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               IconButton(
                 tooltip: 'Remove ${file.name} from pending files',
                 onPressed: onRemove,

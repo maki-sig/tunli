@@ -104,7 +104,7 @@ class FullPlayerPage extends StatelessWidget {
                               builder: (context, size) {
                                 final sideBySide =
                                     size.maxWidth >= 760 ||
-                                    (size.maxWidth >= 530 &&
+                                    (size.maxWidth >= 576 &&
                                         size.maxHeight < 580);
                                 final compact = size.maxHeight < 620;
                                 final maxArtworkWidth =

@@ -163,12 +163,14 @@ class QueueRow extends StatelessWidget {
                     : clockTime(track.duration),
                 style: metaText.copyWith(fontFeatures: tabularFigures),
               ),
-              if (onRemove != null)
+              if (onRemove != null) ...[
+                const SizedBox(width: AppSpacing.xs),
                 IconButton(
                   tooltip: 'Remove ${track.title} from queue',
                   onPressed: onRemove,
                   icon: const Icon(Icons.close, size: 18),
                 ),
+              ],
             ],
           ),
         ),

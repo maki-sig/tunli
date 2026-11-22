@@ -92,6 +92,7 @@ class MiniPlayer extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: AppSpacing.s),
                               IconButton(
                                 tooltip: 'Previous track',
                                 onPressed: player.previous,
@@ -100,6 +101,7 @@ class MiniPlayer extends StatelessWidget {
                                   size: 23,
                                 ),
                               ),
+                              const SizedBox(width: AppSpacing.xs),
                               IconButton(
                                 tooltip: player.isLoading
                                     ? 'Loading track'
@@ -132,6 +134,7 @@ class MiniPlayer extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                              const SizedBox(width: AppSpacing.xs),
                               IconButton(
                                 tooltip: 'Next track',
                                 onPressed: player.next,

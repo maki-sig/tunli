@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -10,11 +11,13 @@ class Artwork extends StatelessWidget {
     required this.label,
     required this.size,
     this.path,
+    this.bytes,
   });
 
   final String label;
   final double size;
   final String? path;
+  final Uint8List? bytes;
 
   @override
   Widget build(BuildContext context) {
@@ -22,42 +25,41 @@ class Artwork extends StatelessWidget {
       0,
       (value, code) => (31 * value + code) % 997,
     );
-    final gray = 29 + hash % 14;
-    final letters = label
-        .trim()
-        .split(RegExp(r'\s+'))
-        .where((word) => word.isNotEmpty)
-        .take(2)
-        .map((word) => word.characters.first.toUpperCase())
-        .join();
-    final fallback = ColoredBox(
-      color: Color.fromARGB(255, gray, gray, gray),
-      child: Center(
-        child: Text(
-          letters.isEmpty ? '♪' : letters,
-          textScaler: TextScaler.noScaling,
-          style: TextStyle(
-            color: AppColors.muted,
-            fontSize: size * .27,
-            fontWeight: FontWeight.w600,
-            letterSpacing: size * .025,
-          ),
+    final base = 28 + hash % 10;
+    final lift = base + 10 + hash % 8;
+    final fallback = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.fromARGB(255, lift, lift, lift),
+            Color.fromARGB(255, base, base, base),
+          ],
         ),
       ),
     );
     final file = path;
+    final data = bytes;
+    final cacheWidth = (size * MediaQuery.devicePixelRatioOf(context)).ceil();
     return ExcludeSemantics(
       child: ClipRRect(
         borderRadius: AppRadius.standard,
         child: SizedBox.square(
           dimension: size,
-          child: file == null
+          child: data != null
+              ? Image.memory(
+                  data,
+                  fit: BoxFit.cover,
+                  cacheWidth: cacheWidth,
+                  errorBuilder: (_, _, _) => fallback,
+                )
+              : file == null
               ? fallback
               : Image.file(
                   File(file),
                   fit: BoxFit.cover,
-                  cacheWidth: (size * MediaQuery.devicePixelRatioOf(context))
-                      .ceil(),
+                  cacheWidth: cacheWidth,
                   errorBuilder: (_, _, _) => fallback,
                 ),
         ),

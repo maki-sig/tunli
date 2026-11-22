@@ -23,6 +23,44 @@ void main() {
     }
   });
 
+  test('copyWith edits and explicitly clears optional metadata', () {
+    final original = testTrack(
+      'old title',
+      labelsFromFilename: true,
+      artPath: '/art/cover.png',
+    );
+    expect(original.searchHaystack, contains('old title'));
+
+    final edited = original.copyWith(
+      title: ' New title ',
+      artist: 'Atlas',
+      album: 'Dusk',
+      albumArtist: 'Various artists',
+      genre: 'Jazz',
+      year: 2024,
+      trackNumber: 7,
+      labelsFromFilename: false,
+    );
+    expect(edited.searchHaystack, 'new title atlas dusk jazz');
+    expect(edited.albumArtist, 'Various artists');
+    expect(edited.year, 2024);
+    expect(edited.trackNumber, 7);
+    expect(edited.labelsFromFilename, isFalse);
+    expect(edited.copyWith().toJson(), edited.toJson());
+
+    final cleared = edited.copyWith(
+      clearAlbumArtist: true,
+      clearYear: true,
+      clearTrackNumber: true,
+      clearArtPath: true,
+    );
+    expect(cleared.albumArtist, isNull);
+    expect(cleared.year, isNull);
+    expect(cleared.trackNumber, isNull);
+    expect(cleared.artPath, isNull);
+    expect(cleared.labelsFromFilename, isFalse);
+  });
+
   test('missing and blank tags use consistent fallbacks', () {
     final track = Track.fromJson({
       'id': 'a',

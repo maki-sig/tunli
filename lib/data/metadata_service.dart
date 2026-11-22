@@ -4,7 +4,7 @@ import 'package:audio_metadata_reader/audio_metadata_reader.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-import '../core/constants.dart';
+import '../core/artwork_format.dart';
 import 'filename_labels.dart';
 
 class TrackMetadata {
@@ -124,14 +124,8 @@ TrackMetadata _readTags((String, String, bool) input) {
     ];
     for (final picture in ordered) {
       final bytes = picture.bytes;
-      if (bytes.length > artworkLimit || bytes.length < 8) continue;
-      if (bytes[0] == 0xff && bytes[1] == 0xd8 && bytes[2] == 0xff) {
-        return (bytes: bytes, extension: 'jpg');
-      }
-      const png = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
-      if (png.asMap().entries.every((byte) => bytes[byte.key] == byte.value)) {
-        return (bytes: bytes, extension: 'png');
-      }
+      final extension = artworkExtension(bytes);
+      if (extension != null) return (bytes: bytes, extension: extension);
     }
   } catch (_) {
     // The generated cover is used when embedded art cannot be read.

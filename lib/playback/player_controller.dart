@@ -38,7 +38,7 @@ class PlayerController extends ChangeNotifier {
       _disposed = false;
   bool _maySkip = false, _seeking = false;
   int _sourceGeneration = 0;
-  Track? _lastCurrent;
+  List<Track> _lastQueue = const [];
   String? _error;
   Future<void> _commands = Future.value();
   Future<void> _writes = Future.value();
@@ -437,12 +437,11 @@ class PlayerController extends ChangeNotifier {
   }
 
   void _onLibraryChanged() {
-    final updated = current;
-    if (updated != null && !identical(updated, _lastCurrent)) _publish();
+    if (_queue.isNotEmpty && !listEquals(_lastQueue, queue)) _publish();
   }
 
   void _publish() {
-    _lastCurrent = current;
+    _lastQueue = queue;
     if (!_disposed) notifyListeners();
   }
 

@@ -26,49 +26,54 @@ class AppBottomNav extends StatelessWidget {
             children: [
               for (var i = 0; i < _destinations.length; i++)
                 Expanded(
-                  child: Semantics(
-                    selected: i == index,
-                    button: true,
-                    child: InkWell(
-                      overlayColor: inkOverlay,
-                      onTap: () => onSelect(i),
-                      child: SizedBox(
-                        height: 56,
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Container(
-                              width: 44,
-                              height: 26,
-                              decoration: BoxDecoration(
-                                borderRadius: AppRadius.standard,
-                                color: i == index
-                                    ? AppColors.raisedAlt
-                                    : Colors.transparent,
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.xs),
+                    child: Semantics(
+                      selected: i == index,
+                      button: true,
+                      child: InkWell(
+                        borderRadius: AppRadius.standard,
+                        overlayColor: inkOverlay,
+                        onTap: () => onSelect(i),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: 48),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  borderRadius: AppRadius.standard,
+                                  color: i == index
+                                      ? AppColors.raisedAlt
+                                      : Colors.transparent,
+                                ),
+                                child: Icon(
+                                  _destinations[i].$1,
+                                  size: 20,
+                                  color: i == index
+                                      ? Colors.white
+                                      : AppColors.muted,
+                                ),
                               ),
-                              child: Icon(
-                                _destinations[i].$1,
-                                size: 20,
-                                color: i == index
-                                    ? Colors.white
-                                    : AppColors.muted,
+                              const SizedBox(height: 2),
+                              Text(
+                                _destinations[i].$2,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: metaText.copyWith(
+                                  color: i == index
+                                      ? Colors.white
+                                      : AppColors.muted,
+                                  fontWeight: i == index
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                ),
                               ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              _destinations[i].$2,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: metaText.copyWith(
-                                color: i == index
-                                    ? Colors.white
-                                    : AppColors.muted,
-                                fontWeight: i == index
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
