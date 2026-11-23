@@ -12,11 +12,12 @@ class AppBottomNav extends StatelessWidget {
     (Icons.audiotrack_rounded, 'Tracks'),
     (Icons.library_music_outlined, 'Library'),
     (Icons.file_upload_outlined, 'Import'),
+    (Icons.settings_outlined, 'Settings'),
   ];
 
   @override
   Widget build(BuildContext context) => Material(
-    color: AppColors.surface,
+    color: context.palette.surface,
     child: SafeArea(
       top: false,
       child: Center(
@@ -29,50 +30,25 @@ class AppBottomNav extends StatelessWidget {
                   child: Padding(
                     padding: const EdgeInsets.all(AppSpacing.xs),
                     child: Semantics(
+                      label: _destinations[i].$2,
                       selected: i == index,
                       button: true,
-                      child: InkWell(
-                        borderRadius: AppRadius.standard,
-                        overlayColor: inkOverlay,
-                        onTap: () => onSelect(i),
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 48),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Container(
-                                width: 44,
-                                height: 26,
-                                decoration: BoxDecoration(
-                                  borderRadius: AppRadius.standard,
-                                  color: i == index
-                                      ? AppColors.raisedAlt
-                                      : Colors.transparent,
-                                ),
-                                child: Icon(
-                                  _destinations[i].$1,
-                                  size: 20,
-                                  color: i == index
-                                      ? Colors.white
-                                      : AppColors.muted,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                _destinations[i].$2,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: metaText.copyWith(
-                                  color: i == index
-                                      ? Colors.white
-                                      : AppColors.muted,
-                                  fontWeight: i == index
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
-                                ),
-                              ),
-                            ],
+                      child: Tooltip(
+                        message: _destinations[i].$2,
+                        excludeFromSemantics: true,
+                        child: InkWell(
+                          borderRadius: AppRadius.standard,
+                          overlayColor: context.palette.inkOverlay,
+                          onTap: () => onSelect(i),
+                          child: SizedBox(
+                            height: 48,
+                            child: Icon(
+                              _destinations[i].$1,
+                              size: 22,
+                              color: i == index
+                                  ? context.palette.primary
+                                  : context.palette.muted,
+                            ),
                           ),
                         ),
                       ),

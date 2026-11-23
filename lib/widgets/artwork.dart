@@ -25,16 +25,17 @@ class Artwork extends StatelessWidget {
       0,
       (value, code) => (31 * value + code) % 997,
     );
-    final base = 28 + hash % 10;
-    final lift = base + 10 + hash % 8;
+    final palette = context.palette;
+    final base = (7 + hash % 10) / 255;
+    final lift = base + (10 + hash % 8) / 255;
     final fallback = DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
           colors: [
-            Color.fromARGB(255, lift, lift, lift),
-            Color.fromARGB(255, base, base, base),
+            Color.lerp(palette.raised, palette.primary, lift)!,
+            Color.lerp(palette.raised, palette.primary, base)!,
           ],
         ),
       ),

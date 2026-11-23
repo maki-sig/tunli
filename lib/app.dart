@@ -10,18 +10,21 @@ import 'data/import_service.dart';
 import 'playback/player_controller.dart';
 import 'screens/home_shell.dart';
 import 'state/library_controller.dart';
+import 'state/settings_controller.dart';
 
 class TunliApp extends StatefulWidget {
   const TunliApp({
     super.key,
     required this.library,
     required this.player,
+    required this.settings,
     this.importer,
     this.debounce = searchDebounce,
   });
 
   final LibraryController library;
   final PlayerController player;
+  final SettingsController settings;
   final ImportService? importer;
   final Duration debounce;
 
@@ -32,7 +35,8 @@ class TunliApp extends StatefulWidget {
 class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   late final _importer = widget.importer ?? ImportService(widget.library);
-  late final _theme = buildTheme();
+  late final _lightTheme = buildLightTheme();
+  late final _darkTheme = buildDarkTheme();
 
   @override
   void initState() {
@@ -84,6 +88,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     widget.library.removeListener(_showMessages);
     widget.player.dispose();
     widget.library.dispose();
+    widget.settings.dispose();
     super.dispose();
   }
 
@@ -92,12 +97,19 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     library: widget.library,
     player: widget.player,
     importer: _importer,
-    child: MaterialApp(
-      title: 'Tunli',
-      debugShowCheckedModeBanner: false,
-      scaffoldMessengerKey: _messenger,
-      theme: _theme,
-      home: HomeShell(debounce: widget.debounce),
+    settings: widget.settings,
+    child: ListenableBuilder(
+      listenable: widget.settings,
+      child: HomeShell(debounce: widget.debounce),
+      builder: (context, home) => MaterialApp(
+        title: 'Tunli',
+        debugShowCheckedModeBanner: false,
+        scaffoldMessengerKey: _messenger,
+        theme: _lightTheme,
+        darkTheme: _darkTheme,
+        themeMode: widget.settings.themeMode,
+        home: home,
+      ),
     ),
   );
 }

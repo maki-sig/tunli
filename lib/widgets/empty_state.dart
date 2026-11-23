@@ -27,12 +27,12 @@ class EmptyState extends StatelessWidget {
         children: [
           DecoratedBox(
             decoration: BoxDecoration(
-              color: AppColors.raised,
+              color: context.palette.raised,
               borderRadius: AppRadius.standard,
             ),
             child: SizedBox.square(
               dimension: 56,
-              child: Icon(icon, size: 25, color: AppColors.muted),
+              child: Icon(icon, size: 25, color: context.palette.muted),
             ),
           ),
           const SizedBox(height: AppSpacing.l),
@@ -43,7 +43,11 @@ class EmptyState extends StatelessWidget {
           const SizedBox(height: AppSpacing.xs),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 320),
-            child: Text(message, style: metaText, textAlign: TextAlign.center),
+            child: Text(
+              message,
+              style: context.metaText,
+              textAlign: TextAlign.center,
+            ),
           ),
           if (actions.isNotEmpty) const SizedBox(height: AppSpacing.l),
           Wrap(

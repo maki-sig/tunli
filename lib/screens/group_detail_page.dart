@@ -77,7 +77,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
     final sortMenu = PopupMenuButton<TrackSort>(
       tooltip: 'Sort group tracks',
       popUpAnimationStyle: modalAnimation(context),
-      style: showSearch ? searchActionStyle : null,
+      style: showSearch ? context.palette.searchActionStyle : null,
       padding: EdgeInsets.zero,
       icon: const Icon(Icons.sort_rounded, size: 21),
       initialValue: _sort,
@@ -119,7 +119,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                   Expanded(
                     child: Text(
                       group.kind.label.toUpperCase(),
-                      style: sectionText,
+                      style: context.sectionText,
                     ),
                   ),
                   if (!showSearch) sortMenu,
@@ -160,7 +160,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                           const SizedBox(height: AppSpacing.xs),
                           Text(
                             '${countLabel(group.tracks.length, 'track')} · ${listeningTime(group.duration)}',
-                            style: metaText.copyWith(
+                            style: context.metaText.copyWith(
                               fontFeatures: tabularFigures,
                             ),
                           ),

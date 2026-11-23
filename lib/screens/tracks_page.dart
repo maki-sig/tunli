@@ -88,7 +88,7 @@ class _TracksPageState extends State<TracksPage> {
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
                       AppSpacing.edge,
-                      AppSpacing.xl,
+                      AppSpacing.edge,
                       AppSpacing.edge,
                       AppSpacing.m,
                     ),
@@ -126,7 +126,7 @@ class _TracksPageState extends State<TracksPage> {
                         const SizedBox(height: AppSpacing.xs),
                         Text(
                           '${countLabel(tracks.length, 'song')} · ${listeningTime(time)}',
-                          style: metaText.copyWith(
+                          style: context.metaText.copyWith(
                             fontFeatures: tabularFigures,
                           ),
                           maxLines: 1,
@@ -153,12 +153,12 @@ class _TracksPageState extends State<TracksPage> {
                       const SizedBox(width: AppSpacing.s),
                       IconButton(
                         key: const ValueKey('tracks-filter'),
-                        style: searchActionStyle,
+                        style: context.palette.searchActionStyle,
                         tooltip: 'Filter and sort tracks',
                         icon: Badge(
                           isLabelVisible: _filter.activeCount > 0,
-                          backgroundColor: Colors.white,
-                          textColor: AppColors.background,
+                          backgroundColor: context.palette.primary,
+                          textColor: context.palette.background,
                           label: Text('${_filter.activeCount}'),
                           child: const Icon(Icons.tune_rounded, size: 21),
                         ),

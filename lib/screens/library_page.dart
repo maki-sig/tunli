@@ -129,7 +129,7 @@ class _LibraryPageState extends State<LibraryPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (!compact) ...[
-                    const SizedBox(height: AppSpacing.xl),
+                    const SizedBox(height: AppSpacing.edge),
                     Semantics(
                       header: true,
                       child: Text('Library', style: pageTitle),
@@ -170,12 +170,12 @@ class _LibraryPageState extends State<LibraryPage> {
                       if (_kind != GroupKind.genre)
                         IconButton(
                           key: const ValueKey('library-filter'),
-                          style: searchActionStyle,
+                          style: context.palette.searchActionStyle,
                           tooltip: 'Filter library by genre',
                           icon: Badge(
                             isLabelVisible: tab.genres.isNotEmpty,
-                            backgroundColor: Colors.white,
-                            textColor: AppColors.background,
+                            backgroundColor: context.palette.primary,
+                            textColor: context.palette.background,
                             label: Text('${tab.genres.length}'),
                             child: const Icon(Icons.tune_rounded, size: 21),
                           ),
@@ -198,7 +198,7 @@ class _LibraryPageState extends State<LibraryPage> {
                       PopupMenuButton<bool>(
                         key: const ValueKey('library-sort'),
                         popUpAnimationStyle: modalAnimation(context),
-                        style: searchActionStyle,
+                        style: context.palette.searchActionStyle,
                         padding: EdgeInsets.zero,
                         tooltip: 'Sort ${_kind.plural.toLowerCase()}',
                         initialValue: tab.descending,
@@ -311,7 +311,7 @@ class _GroupRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => InkWell(
-    overlayColor: inkOverlay,
+    overlayColor: context.palette.inkOverlay,
     onTap: onTap,
     child: ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 56),
@@ -343,14 +343,16 @@ class _GroupRow extends StatelessWidget {
                   ),
                   Text(
                     '${countLabel(group.tracks.length, 'track')} · ${listeningTime(group.duration)}',
-                    style: metaText.copyWith(fontFeatures: tabularFigures),
+                    style: context.metaText.copyWith(
+                      fontFeatures: tabularFigures,
+                    ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],
               ),
             ),
-            const Icon(Icons.chevron_right, color: AppColors.muted, size: 21),
+            Icon(Icons.chevron_right, color: context.palette.muted, size: 21),
           ],
         ),
       ),
@@ -370,7 +372,7 @@ class _AlbumCard extends StatelessWidget {
       final track = group.tracks.first;
       return InkWell(
         borderRadius: AppRadius.standard,
-        overlayColor: inkOverlay,
+        overlayColor: context.palette.inkOverlay,
         onTap: onTap,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -389,7 +391,7 @@ class _AlbumCard extends StatelessWidget {
             ),
             Text(
               '${track.albumArtist ?? track.artist} · ${countLabel(group.tracks.length, 'track')}',
-              style: metaText,
+              style: context.metaText,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

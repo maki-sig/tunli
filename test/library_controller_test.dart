@@ -128,7 +128,7 @@ void main() {
         artPath: '/art/cover.png',
         favorite: true,
         labelsFromFilename: true,
-      ).copyWith(filePath: audio);
+      ).copyWith(filePath: audio, albumArtist: 'Various artists');
       final other = testTrack('other', album: 'Dusk', title: 'A track');
       await store.save([track, other]);
       final library = LibraryController(store);
@@ -146,7 +146,6 @@ void main() {
         title: ' New title ',
         artist: ' Atlas ',
         album: ' Dusk ',
-        albumArtist: ' Various artists ',
         genre: ' Jazz ',
         year: 2024,
         trackNumber: 1 << 32,
@@ -207,7 +206,6 @@ void main() {
         title: ' ',
         artist: '',
         album: '',
-        albumArtist: ' ',
         genre: '',
       );
 
@@ -217,7 +215,7 @@ void main() {
       expect(track.artist, 'Unknown artist');
       expect(track.album, 'Unknown album');
       expect(track.genre, 'Uncategorized');
-      expect(track.albumArtist, isNull);
+      expect(track.albumArtist, original.albumArtist);
       expect(track.year, isNull);
       expect(track.trackNumber, isNull);
       expect(track.labelsFromFilename, isFalse);

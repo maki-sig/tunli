@@ -98,7 +98,6 @@ class LibraryController extends ChangeNotifier {
     required String title,
     required String artist,
     required String album,
-    String? albumArtist,
     required String genre,
     int? year,
     int? trackNumber,
@@ -107,7 +106,6 @@ class LibraryController extends ChangeNotifier {
     title: title,
     artist: artist,
     album: album,
-    albumArtist: albumArtist,
     genre: genre,
     year: year,
     trackNumber: trackNumber,
@@ -118,7 +116,6 @@ class LibraryController extends ChangeNotifier {
     required String title,
     required String artist,
     required String album,
-    String? albumArtist,
     required String genre,
     int? year,
     int? trackNumber,
@@ -129,14 +126,10 @@ class LibraryController extends ChangeNotifier {
     final track = _byId[id];
     if (track == null) return;
 
-    final trimmedAlbumArtist = albumArtist?.trim();
     var updated = track.copyWith(
       title: title,
       artist: artist,
       album: album,
-      albumArtist: trimmedAlbumArtist,
-      clearAlbumArtist:
-          trimmedAlbumArtist == null || trimmedAlbumArtist.isEmpty,
       genre: genre,
       year: year,
       clearYear: year == null,
@@ -191,7 +184,6 @@ class LibraryController extends ChangeNotifier {
       a.title == b.title &&
       a.artist == b.artist &&
       a.album == b.album &&
-      a.albumArtist == b.albumArtist &&
       a.genre == b.genre &&
       a.year == b.year &&
       a.trackNumber == b.trackNumber &&

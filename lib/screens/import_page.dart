@@ -150,7 +150,7 @@ class _ImportPageState extends State<ImportPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: AppColors.error),
+            style: TextButton.styleFrom(foregroundColor: context.palette.error),
             child: const Text('Remove all'),
           ),
         ],
@@ -196,7 +196,7 @@ class _ImportPageState extends State<ImportPage> {
               SliverPadding(
                 padding: const EdgeInsets.fromLTRB(
                   AppSpacing.edge,
-                  AppSpacing.xl,
+                  AppSpacing.edge,
                   AppSpacing.edge,
                   0,
                 ),
@@ -209,7 +209,10 @@ class _ImportPageState extends State<ImportPage> {
                         child: const Text('Import', style: pageTitle),
                       ),
                       const SizedBox(height: AppSpacing.xs),
-                      const Text('Files stay on this device.', style: metaText),
+                      Text(
+                        'Files stay on this device.',
+                        style: context.metaText,
+                      ),
                       const SizedBox(height: AppSpacing.l),
                       Wrap(
                         spacing: AppSpacing.s,
@@ -247,9 +250,9 @@ class _ImportPageState extends State<ImportPage> {
                   ),
                 ),
               if (_files.isEmpty)
-                const SliverToBoxAdapter(
+                SliverToBoxAdapter(
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(
+                    padding: const EdgeInsets.fromLTRB(
                       AppSpacing.edge,
                       AppSpacing.s,
                       AppSpacing.edge,
@@ -257,14 +260,14 @@ class _ImportPageState extends State<ImportPage> {
                     ),
                     child: Text(
                       'MP3, M4A/AAC, WAV, FLAC, OGG/Opus',
-                      style: metaText,
+                      style: context.metaText,
                     ),
                   ),
                 )
               else ...[
                 SliverToBoxAdapter(
                   child: Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.l),
+                    padding: const EdgeInsets.only(top: AppSpacing.m),
                     child: SectionHeader(
                       'Pending files',
                       trailing: TextButton(
@@ -298,7 +301,7 @@ class _ImportPageState extends State<ImportPage> {
         ),
         if (_files.isNotEmpty)
           Material(
-            color: AppColors.surface,
+            color: context.palette.surface,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -325,7 +328,9 @@ class _ImportPageState extends State<ImportPage> {
                                   ? 'Finishing current file…'
                                   : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
                             : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
-                        style: metaText.copyWith(fontFeatures: tabularFigures),
+                        style: context.metaText.copyWith(
+                          fontFeatures: tabularFigures,
+                        ),
                       ),
                       if (_importing)
                         OutlinedButton(
@@ -374,12 +379,16 @@ class _ImportPageState extends State<ImportPage> {
                 future: _storage,
                 builder: (context, snapshot) => Text(
                   '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
-                  style: metaText.copyWith(fontFeatures: tabularFigures),
+                  style: context.metaText.copyWith(
+                    fontFeatures: tabularFigures,
+                  ),
                 ),
               ),
               TextButton(
                 onPressed: _busy || library.tracks.isEmpty ? null : _removeAll,
-                style: TextButton.styleFrom(foregroundColor: AppColors.muted),
+                style: TextButton.styleFrom(
+                  foregroundColor: context.palette.muted,
+                ),
                 child: const Text('Remove all'),
               ),
             ],
@@ -443,7 +452,7 @@ class _PendingFile extends StatelessWidget {
             Text(
               'Title: ${tags.title} · Artist: ${tags.artist} · '
               'Album: ${tags.album} · Genre: ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
-              style: metaText,
+              style: context.metaText,
             ),
             const SizedBox(height: AppSpacing.xs),
           ],
@@ -453,10 +462,10 @@ class _PendingFile extends StatelessWidget {
               file.status.label,
               ?file.error,
             ].join(' · '),
-            style: metaText.copyWith(
+            style: context.metaText.copyWith(
               color: file.status == ImportStatus.failed
-                  ? AppColors.error
-                  : AppColors.muted,
+                  ? context.palette.error
+                  : context.palette.muted,
             ),
           ),
         ],

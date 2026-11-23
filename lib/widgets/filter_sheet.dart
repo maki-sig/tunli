@@ -65,7 +65,7 @@ class GenreChoices extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => genres.isEmpty
-      ? const Text('No genres yet', style: metaText)
+      ? Text('No genres yet', style: context.metaText)
       : Wrap(
           spacing: AppSpacing.s,
           runSpacing: AppSpacing.xs,
@@ -103,7 +103,7 @@ class _TrackFiltersState extends State<_TrackFilters> {
     reset: () => setState(() => _draft = const TrackFilter()),
     apply: () => Navigator.pop(context, _draft),
     children: [
-      const Text('SORT BY', style: sectionText),
+      Text('SORT BY', style: context.sectionText),
       const SizedBox(height: AppSpacing.s),
       Wrap(
         spacing: AppSpacing.s,
@@ -135,7 +135,7 @@ class _TrackFiltersState extends State<_TrackFilters> {
         ),
       ),
       const SizedBox(height: AppSpacing.s),
-      const Text('GENRE', style: sectionText),
+      Text('GENRE', style: context.sectionText),
       const SizedBox(height: AppSpacing.s),
       GenreChoices(
         genres: widget.genres,
@@ -147,10 +147,10 @@ class _TrackFiltersState extends State<_TrackFilters> {
         ),
       ),
       const SizedBox(height: AppSpacing.l),
-      const Text('ARTIST', style: sectionText),
+      Text('ARTIST', style: context.sectionText),
       const SizedBox(height: AppSpacing.s),
       if (widget.artists.isEmpty)
-        const Text('No artists yet', style: metaText)
+        Text('No artists yet', style: context.metaText)
       else
         SizedBox(
           height: (widget.artists.length * 48.0).clamp(48.0, 192.0),

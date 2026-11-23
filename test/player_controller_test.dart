@@ -146,6 +146,7 @@ void main() {
       shuffle: true,
       repeat: RepeatMode.one,
       queueTitle: 'Album: Night Forms',
+      speed: 1.25,
     );
     await player.restore();
     expect(player.current, b);
@@ -155,6 +156,69 @@ void main() {
     expect(engine.playCalls, 0);
     expect(player.shuffle, isTrue);
     expect(player.repeat, RepeatMode.one);
+    expect(player.speed, 1.25);
+    expect(engine.rate, 1.25);
+    await player.togglePlayback();
+    expect(engine.rate, 1.25);
+  });
+
+  test('speed changes in place and is reapplied on the next track', () async {
+    await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+    const position = Duration(seconds: 12);
+    await player.seek(position);
+
+    expect(await player.setSpeed(1.5), isTrue);
+    expect(engine.rate, 1.5);
+    expect(player.speed, 1.5);
+    expect(player.position, position);
+    expect(player.isPlaying, isTrue);
+    expect(engine.sourceCalls, [a.filePath]);
+    expect(engine.playCalls, 1);
+    expect(engine.pauseCalls, 0);
+    expect(store.snapshot?.speed, 1.5);
+
+    await player.next();
+    expect(player.current, b);
+    expect(engine.rate, 1.5);
+    expect(await player.setSpeed(0.1), isTrue);
+    expect(engine.rate, 0.5);
+    expect(await player.setSpeed(4), isTrue);
+    expect(store.snapshot?.speed, 2.0);
+  });
+
+  test(
+    'rate failure preserves the saved speed and leaves audio playing',
+    () async {
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      expect(await player.setSpeed(1.25), isTrue);
+      engine.rejectRate = true;
+      expect(await player.setSpeed(2), isFalse);
+      expect(player.speed, 1.25);
+      expect(engine.rate, 1.25);
+      expect(store.snapshot?.speed, 1.25);
+      expect(engine.sourceCalls, [a.filePath]);
+      expect(engine.active, isTrue);
+
+      await player.next();
+      expect(player.current, b);
+      expect(player.isPlaying, isTrue);
+      expect(player.speed, 1.25);
+      expect(player.takeError(), 'Playback speed could not be applied.');
+    },
+  );
+
+  test('snapshot JSON defaults legacy speed and round-trips new speeds', () {
+    final json = <String, dynamic>{
+      'queue': <String>[],
+      'baseQueue': <String>[],
+      'currentIndex': -1,
+    };
+    expect(PlayerSnapshot.fromJson(json).speed, 1.0);
+    expect(PlayerSnapshot.fromJson({...json, 'speed': 2}).speed, 2.0);
+    expect(PlayerSnapshot.fromJson({...json, 'speed': 0}).speed, 0.5);
+    expect(PlayerSnapshot.fromJson({...json, 'speed': 'invalid'}).speed, 1.0);
+    final snapshot = PlayerSnapshot.fromJson({...json, 'speed': 1.75});
+    expect(PlayerSnapshot.fromJson(snapshot.toJson()).speed, 1.75);
   });
 
   test('engine duration fills a missing tag and is persisted', () async {

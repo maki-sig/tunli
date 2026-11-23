@@ -12,8 +12,8 @@ class RingProgress extends StatefulWidget {
     required this.progress,
     required this.size,
     required this.strokeWidth,
-    this.color = Colors.white,
-    this.trackColor = AppColors.line,
+    this.color,
+    this.trackColor,
     this.center,
     this.onSeekStart,
     this.onSeekUpdate,
@@ -24,7 +24,7 @@ class RingProgress extends StatefulWidget {
   });
 
   final double progress, size, strokeWidth, keyboardStep;
-  final Color color, trackColor;
+  final Color? color, trackColor;
   final Widget? center;
   final ValueChanged<double>? onSeekStart, onSeekUpdate, onSeekEnd;
   final VoidCallback? onSeekCancel;
@@ -83,14 +83,17 @@ class _RingProgressState extends State<RingProgress> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     final ring = SizedBox.square(
       dimension: widget.size,
       child: CustomPaint(
         painter: _RingPainter(
           progress: _progress,
           strokeWidth: widget.strokeWidth,
-          color: widget.color,
-          trackColor: _focused ? AppColors.muted : widget.trackColor,
+          color: widget.color ?? palette.primary,
+          trackColor: _focused
+              ? palette.muted
+              : widget.trackColor ?? palette.line,
         ),
         child: Center(child: widget.center),
       ),

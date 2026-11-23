@@ -51,7 +51,7 @@ class QueueSheet extends StatelessWidget {
                             ),
                             Text(
                               '${player.queueTitle} · ${countLabel(queue.length, 'track')}',
-                              style: metaText,
+                              style: context.metaText,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -68,8 +68,11 @@ class QueueSheet extends StatelessWidget {
                 ),
                 Expanded(
                   child: queue.isEmpty
-                      ? const Center(
-                          child: Text('The queue is empty', style: metaText),
+                      ? Center(
+                          child: Text(
+                            'The queue is empty',
+                            style: context.metaText,
+                          ),
                         )
                       : ListView.builder(
                           itemCount: queue.length,
@@ -123,18 +126,18 @@ class QueueRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Material(
     color: selected
-        ? (playing ? AppColors.playing : AppColors.paused)
+        ? (playing ? context.palette.playing : context.palette.paused)
         : Colors.transparent,
     child: InkWell(
-      overlayColor: inkOverlay,
+      overlayColor: context.palette.inkOverlay,
       onTap: onTap,
       child: SizedBox(
-        height: 50,
+        height: 46,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
           child: Row(
             children: [
-              Artwork(label: track.album, size: 32, path: track.artPath),
+              Artwork(label: track.album, size: 28, path: track.artPath),
               const SizedBox(width: AppSpacing.m),
               Expanded(
                 child: Column(
@@ -149,7 +152,7 @@ class QueueRow extends StatelessWidget {
                     ),
                     Text(
                       track.artist,
-                      style: metaText,
+                      style: context.metaText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -161,7 +164,7 @@ class QueueRow extends StatelessWidget {
                 track.duration == Duration.zero
                     ? '—'
                     : clockTime(track.duration),
-                style: metaText.copyWith(fontFeatures: tabularFigures),
+                style: context.metaText.copyWith(fontFeatures: tabularFigures),
               ),
               if (onRemove != null) ...[
                 const SizedBox(width: AppSpacing.xs),

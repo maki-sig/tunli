@@ -40,10 +40,13 @@ class FakeAudioEngine extends AudioEngine {
   final errors = StreamController<String>.broadcast(sync: true);
   final sourceCalls = <String>[];
   final seekCalls = <Duration>[];
+  final rateCalls = <double>[];
   final brokenPaths = <String>{};
   Duration? measuredDuration;
   int playCalls = 0, pauseCalls = 0;
   bool active = false;
+  bool rejectRate = false;
+  double rate = 1.0;
 
   @override
   Stream<Duration> get positionStream => positions.stream;
@@ -82,6 +85,7 @@ class FakeAudioEngine extends AudioEngine {
   @override
   Future<void> clearSource() async {
     active = false;
+    rate = 1.0;
   }
 
   @override
@@ -89,6 +93,13 @@ class FakeAudioEngine extends AudioEngine {
 
   @override
   Future<void> setVolume(double volume) async {}
+
+  @override
+  Future<void> setPlaybackRate(double rate) async {
+    rateCalls.add(rate);
+    if (rejectRate) throw StateError('Playback rate unavailable');
+    this.rate = rate;
+  }
 
   void complete() {
     active = false;

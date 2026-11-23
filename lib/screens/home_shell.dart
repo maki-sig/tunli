@@ -4,6 +4,7 @@ import '../widgets/app_bottom_nav.dart';
 import '../widgets/mini_player.dart';
 import 'import_page.dart';
 import 'library_page.dart';
+import 'settings_page.dart';
 import 'tracks_page.dart';
 
 class HomeShell extends StatefulWidget {
@@ -46,6 +47,7 @@ class _HomeShellState extends State<HomeShell> {
                 openImport: () => _select(2),
               ),
               const ImportPage(),
+              const SettingsPage(),
             ],
           ),
         ),
@@ -54,7 +56,6 @@ class _HomeShellState extends State<HomeShell> {
     bottomNavigationBar: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Divider(),
         const MiniPlayer(),
         AppBottomNav(index: _index, onSelect: _select),
       ],

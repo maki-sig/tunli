@@ -44,7 +44,6 @@ class _TrackTileState extends State<TrackTile> {
             title: edit.title,
             artist: edit.artist,
             album: edit.album,
-            albumArtist: edit.albumArtist,
             genre: edit.genre,
             year: edit.year,
             trackNumber: edit.trackNumber,
@@ -95,21 +94,21 @@ class _TrackTileState extends State<TrackTile> {
         final active = current && player.isPlaying;
         return Material(
           color: current
-              ? (active ? AppColors.playing : AppColors.paused)
+              ? (active ? context.palette.playing : context.palette.paused)
               : Colors.transparent,
           child: InkWell(
-            overlayColor: inkOverlay,
+            overlayColor: context.palette.inkOverlay,
             onTap: widget.onPlay,
             onLongPress: () => _menu.currentState?.showButtonMenu(),
             child: SizedBox(
-              height: 68,
+              height: 60,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.edge,
                 ),
                 child: Row(
                   children: [
-                    Artwork(label: track.album, path: track.artPath, size: 48),
+                    Artwork(label: track.album, path: track.artPath, size: 44),
                     const SizedBox(width: AppSpacing.m),
                     Expanded(
                       child: Column(
@@ -121,13 +120,15 @@ class _TrackTileState extends State<TrackTile> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: current
-                                ? titleText.copyWith(color: Colors.white)
+                                ? titleText.copyWith(
+                                    color: context.palette.primary,
+                                  )
                                 : titleText,
                           ),
                           const SizedBox(height: 2),
                           Text(
                             '${track.artist} · ${track.album}',
-                            style: metaText,
+                            style: context.metaText,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
@@ -139,19 +140,17 @@ class _TrackTileState extends State<TrackTile> {
                       track.duration == Duration.zero
                           ? '—'
                           : clockTime(track.duration),
-                      style: metaText.copyWith(fontFeatures: tabularFigures),
+                      style: context.metaText.copyWith(
+                        fontFeatures: tabularFigures,
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     PopupMenuButton<_TrackAction>(
                       key: _menu,
                       tooltip: 'Options for ${track.title}',
                       icon: const Icon(Icons.more_vert, size: 20),
-                      style: const ButtonStyle(
-                        foregroundColor: WidgetStateProperty<Color?>.fromMap({
-                          WidgetState.focused: AppColors.text,
-                          WidgetState.hovered: AppColors.text,
-                          WidgetState.any: AppColors.muted,
-                        }),
+                      style: ButtonStyle(
+                        foregroundColor: context.palette.mutedButtonForeground,
                       ),
                       padding: EdgeInsets.zero,
                       popUpAnimationStyle: modalAnimation(context),

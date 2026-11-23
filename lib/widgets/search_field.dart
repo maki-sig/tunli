@@ -47,7 +47,7 @@ class _SearchFieldState extends State<SearchField> {
           height: controlHeight,
         ),
         hintText: widget.label,
-        prefixIcon: const Icon(Icons.search, size: 20),
+        prefixIcon: const Icon(Icons.search, size: 18),
         suffixIcon: widget.controller.text.isEmpty
             ? null
             : IconButton(

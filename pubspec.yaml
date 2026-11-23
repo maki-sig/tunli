@@ -40,6 +40,13 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
+  share_plus: ^13.3.1
+  url_launcher_windows: ^3.1.6
+
+dependency_overrides:
+  # Android's backend exposes the active MediaPlayer equalizer session.
+  audioplayers_android:
+    path: third_party/audioplayers_android
 
 dev_dependencies:
   flutter_test:

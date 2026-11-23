@@ -31,6 +31,7 @@ class PlayerController extends ChangeNotifier {
   final _position = ValueNotifier(Duration.zero);
   bool _shuffle = false;
   RepeatMode _repeat = RepeatMode.off;
+  double _speed = 1.0;
   String _queueTitle = 'Tracks';
   bool _playing = false,
       _loading = false,
@@ -59,6 +60,7 @@ class PlayerController extends ChangeNotifier {
   Duration get duration => _duration;
   bool get shuffle => _shuffle;
   RepeatMode get repeat => _repeat;
+  double get speed => _speed;
   String get queueTitle => _queueTitle;
   bool get isPlaying => _playing;
   bool get isLoading => _loading;
@@ -77,6 +79,7 @@ class PlayerController extends ChangeNotifier {
     if (snapshot == null) return;
     _shuffle = snapshot.shuffle;
     _repeat = snapshot.repeat;
+    _speed = PlayerSnapshot.clampSpeed(snapshot.speed);
     _queueTitle = snapshot.queueTitle;
     final savedIndex = snapshot.currentIndex;
     final unmatched = <String, List<Track>>{};
@@ -153,6 +156,28 @@ class PlayerController extends ChangeNotifier {
     await _seek(value);
     await flush();
   });
+
+  Future<bool> setSpeed(double value) async {
+    var applied = false;
+    await _run(() async {
+      final rate = PlayerSnapshot.clampSpeed(value);
+      if (!await _applySpeed(rate)) return;
+      _speed = rate;
+      applied = true;
+      _publish();
+      await flush();
+    });
+    return applied;
+  }
+
+  Future<bool> _applySpeed(double rate) async {
+    try {
+      await engine.setPlaybackRate(rate);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
 
   Future<void> _seek(Duration value) async {
     final target = _clamp(value);
@@ -339,6 +364,9 @@ class PlayerController extends ChangeNotifier {
       if (measured != null) _onDuration(measured);
       if (at > Duration.zero) await _seek(at);
       if (autoplay) await engine.play();
+      if (!await _applySpeed(_speed)) {
+        _error = 'Playback speed could not be applied.';
+      }
       _playing = autoplay;
       _maySkip = allowErrorSkip;
       return true;
@@ -478,6 +506,7 @@ class PlayerController extends ChangeNotifier {
       shuffle: _shuffle,
       repeat: _repeat,
       queueTitle: _queueTitle,
+      speed: _speed,
     );
     _lastWrite.reset();
     _writes = _writes.then((_) async {

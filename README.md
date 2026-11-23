@@ -4,6 +4,8 @@ Tunli is an offline music player for Android, iOS, Windows, macOS, and Linux. It
 
 **Tracks** supports search, sorting, genre and artist filters, and favorites. **Library** groups tracks by artist, album, and genre. The mini player stays available while you browse. Open it for the scrubber, shuffle and repeat controls, and the playback queue. Tunli restores the last track and position in a paused state.
 
+**Share** opens the platform share interface with the current audio file when supported, and falls back to the track title and artist. **Equalizer** adjusts and remembers band levels on supported Android devices. On Windows, macOS, and Linux it offers a shortcut to system sound settings. On iOS it shows platform availability.
+
 ## Development
 
 ```sh

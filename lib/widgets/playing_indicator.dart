@@ -20,7 +20,7 @@ class PlayingIndicator extends StatelessWidget {
             child: Icon(
               playing ? Icons.graphic_eq_rounded : Icons.pause_rounded,
               size: playing ? 16 : 15,
-              color: playing ? AppColors.text : AppColors.muted,
+              color: playing ? context.palette.text : context.palette.muted,
             ),
           )
         : null,

@@ -15,7 +15,6 @@ typedef TrackDetailsEdit = ({
   String title,
   String artist,
   String album,
-  String? albumArtist,
   String genre,
   int? year,
   int? trackNumber,
@@ -53,7 +52,6 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
     'Title': TextEditingController(text: widget.track.title),
     'Artist': TextEditingController(text: widget.track.artist),
     'Album': TextEditingController(text: widget.track.album),
-    'Album artist': TextEditingController(text: widget.track.albumArtist),
     'Genre': TextEditingController(text: widget.track.genre),
     'Year': TextEditingController(text: widget.track.year?.toString()),
     'Track number': TextEditingController(
@@ -103,12 +101,10 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
       return;
     }
 
-    final albumArtist = _value('Album artist');
     final edit = (
       title: _value('Title'),
       artist: _value('Artist'),
       album: _value('Album'),
-      albumArtist: albumArtist.isEmpty ? null : albumArtist,
       genre: _value('Genre'),
       year: _parseNumber(_value('Year')),
       trackNumber: _parseNumber(_value('Track number')),
@@ -257,7 +253,7 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
                   children: [
                     _coverSection(),
                     const SizedBox(height: AppSpacing.l),
-                    for (final label in _fields.keys.take(5)) ...[
+                    for (final label in _fields.keys.take(4)) ...[
                       _field(label),
                       const SizedBox(height: AppSpacing.m),
                     ],
@@ -340,7 +336,7 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
           ],
         ),
         const SizedBox(height: AppSpacing.xs),
-        const Text('JPG or PNG, up to 5 MB', style: metaText),
+        Text('JPG or PNG, up to 5 MB', style: context.metaText),
         if (_coverError case final error?) ...[
           const SizedBox(height: AppSpacing.xs),
           _error(error),
@@ -369,7 +365,10 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
 
   Widget _error(String message) => Semantics(
     liveRegion: true,
-    child: Text(message, style: metaText.copyWith(color: AppColors.error)),
+    child: Text(
+      message,
+      style: context.metaText.copyWith(color: context.palette.error),
+    ),
   );
 
   Widget _field(String label) {

@@ -1,19 +1,150 @@
 import 'package:material_ui/material_ui.dart';
 
-class AppColors {
-  static const background = Color(0xff0b0b0c);
-  static const surface = Color(0xff101013);
-  static const raised = Color(0xff151519);
-  static const raisedAlt = Color(0xff1a1a1f);
-  static const text = Color(0xfff2f2f2);
-  static const muted = Color(0xffa0a0a6);
-  static const dim = Color(0xff707076);
-  static const line = Color(0x14ffffff);
-  static const lineStrong = Color(0x24ffffff);
-  static const focus = Color(0x2affffff);
-  static const playing = Color(0x0fffffff);
-  static const paused = Color(0x08ffffff);
-  static const error = Color(0xffff6b6b);
+class AppPalette extends ThemeExtension<AppPalette> {
+  const AppPalette({
+    required this.background,
+    required this.surface,
+    required this.raised,
+    required this.raisedAlt,
+    required this.primary,
+    required this.text,
+    required this.muted,
+    required this.line,
+    required this.lineStrong,
+    required this.focus,
+    required this.playing,
+    required this.paused,
+    required this.error,
+  });
+
+  final Color background;
+  final Color surface;
+  final Color raised;
+  final Color raisedAlt;
+  final Color primary;
+  final Color text;
+  final Color muted;
+  final Color line;
+  final Color lineStrong;
+  final Color focus;
+  final Color playing;
+  final Color paused;
+  final Color error;
+
+  static const dark = AppPalette(
+    background: Color(0xff0b0b0c),
+    surface: Color(0xff101013),
+    raised: Color(0xff151519),
+    raisedAlt: Color(0xff1a1a1f),
+    primary: Color(0xffffffff),
+    text: Color(0xfff2f2f2),
+    muted: Color(0xffa0a0a6),
+    line: Color(0x14ffffff),
+    lineStrong: Color(0x24ffffff),
+    focus: Color(0x2affffff),
+    playing: Color(0x0fffffff),
+    paused: Color(0x08ffffff),
+    error: Color(0xffff6b6b),
+  );
+
+  static const light = AppPalette(
+    background: Color(0xfff6f6f7),
+    surface: Color(0xffffffff),
+    raised: Color(0xfff0f0f2),
+    raisedAlt: Color(0xffe6e6ea),
+    primary: Color(0xff111114),
+    text: Color(0xff1a1a1d),
+    muted: Color(0xff55555d),
+    line: Color(0x24000000),
+    lineStrong: Color(0x38000000),
+    focus: Color(0x39000000),
+    playing: Color(0x12000000),
+    paused: Color(0x08000000),
+    error: Color(0xffa32022),
+  );
+
+  WidgetStateProperty<Color?> get inkOverlay => WidgetStateProperty.fromMap({
+    WidgetState.focused: focus,
+    WidgetState.pressed: lineStrong,
+    WidgetState.hovered: playing,
+    WidgetState.any: null,
+  });
+
+  ButtonStyle get searchActionStyle => ButtonStyle(
+    side: WidgetStatePropertyAll(BorderSide(color: lineStrong)),
+    shape: const WidgetStatePropertyAll(AppRadius.shape),
+  );
+
+  WidgetStateProperty<Color?> get mutedButtonForeground =>
+      WidgetStateProperty.fromMap({
+        WidgetState.focused: text,
+        WidgetState.hovered: text,
+        WidgetState.any: muted,
+      });
+
+  @override
+  AppPalette copyWith({
+    Color? background,
+    Color? surface,
+    Color? raised,
+    Color? raisedAlt,
+    Color? primary,
+    Color? text,
+    Color? muted,
+    Color? line,
+    Color? lineStrong,
+    Color? focus,
+    Color? playing,
+    Color? paused,
+    Color? error,
+  }) => AppPalette(
+    background: background ?? this.background,
+    surface: surface ?? this.surface,
+    raised: raised ?? this.raised,
+    raisedAlt: raisedAlt ?? this.raisedAlt,
+    primary: primary ?? this.primary,
+    text: text ?? this.text,
+    muted: muted ?? this.muted,
+    line: line ?? this.line,
+    lineStrong: lineStrong ?? this.lineStrong,
+    focus: focus ?? this.focus,
+    playing: playing ?? this.playing,
+    paused: paused ?? this.paused,
+    error: error ?? this.error,
+  );
+
+  @override
+  AppPalette lerp(covariant AppPalette? other, double t) {
+    if (other == null) return this;
+    return AppPalette(
+      background: Color.lerp(background, other.background, t)!,
+      surface: Color.lerp(surface, other.surface, t)!,
+      raised: Color.lerp(raised, other.raised, t)!,
+      raisedAlt: Color.lerp(raisedAlt, other.raisedAlt, t)!,
+      primary: Color.lerp(primary, other.primary, t)!,
+      text: Color.lerp(text, other.text, t)!,
+      muted: Color.lerp(muted, other.muted, t)!,
+      line: Color.lerp(line, other.line, t)!,
+      lineStrong: Color.lerp(lineStrong, other.lineStrong, t)!,
+      focus: Color.lerp(focus, other.focus, t)!,
+      playing: Color.lerp(playing, other.playing, t)!,
+      paused: Color.lerp(paused, other.paused, t)!,
+      error: Color.lerp(error, other.error, t)!,
+    );
+  }
+}
+
+extension AppTheme on BuildContext {
+  AppPalette get palette {
+    final theme = Theme.of(this);
+    return theme.extension<AppPalette>() ??
+        (theme.brightness == Brightness.dark
+            ? AppPalette.dark
+            : AppPalette.light);
+  }
+
+  TextStyle get metaText => _metaText.copyWith(color: palette.muted);
+  TextStyle get sectionText => _sectionText.copyWith(color: palette.muted);
 }
 
 class AppSpacing {
@@ -34,54 +165,27 @@ class AppRadius {
   static const compact = RoundedRectangleBorder(borderRadius: small);
 }
 
-const displayText = TextStyle(
-  color: AppColors.text,
-  fontSize: 30,
-  height: 1.1,
-  fontWeight: FontWeight.w700,
-  letterSpacing: -.6,
-);
-const pageTitle = TextStyle(
-  color: AppColors.text,
-  fontSize: 22,
-  fontWeight: FontWeight.w700,
-);
+const pageTitle = TextStyle(fontSize: 20, fontWeight: FontWeight.w700);
 const titleText = TextStyle(
-  color: AppColors.text,
-  fontSize: 15,
+  fontSize: 14,
   height: 1.25,
   fontWeight: FontWeight.w600,
 );
-const bodyText = TextStyle(color: AppColors.text, fontSize: 14, height: 1.35);
-const metaText = TextStyle(color: AppColors.muted, fontSize: 12, height: 1.3);
-const sectionText = TextStyle(
-  color: AppColors.muted,
-  fontSize: 11,
+const bodyText = TextStyle(fontSize: 13, height: 1.35);
+const _metaText = TextStyle(fontSize: 11, height: 1.3);
+const _sectionText = TextStyle(
+  fontSize: 10,
   height: 1.2,
   letterSpacing: 1.1,
   fontWeight: FontWeight.w600,
 );
 const labelText = TextStyle(
-  fontSize: 13,
+  fontSize: 12,
   fontWeight: FontWeight.w600,
   letterSpacing: 0,
 );
-const dialogTitle = TextStyle(
-  color: AppColors.text,
-  fontSize: 20,
-  fontWeight: FontWeight.w700,
-);
+const dialogTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
 const controlHeight = 44.0;
-const searchActionStyle = ButtonStyle(
-  side: WidgetStatePropertyAll(BorderSide(color: AppColors.lineStrong)),
-  shape: WidgetStatePropertyAll(AppRadius.shape),
-);
-const inkOverlay = WidgetStateProperty<Color?>.fromMap({
-  WidgetState.focused: AppColors.focus,
-  WidgetState.pressed: AppColors.lineStrong,
-  WidgetState.hovered: AppColors.playing,
-  WidgetState.any: null,
-});
 
 AnimationStyle modalAnimation(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context)
@@ -91,94 +195,97 @@ AnimationStyle modalAnimation(BuildContext context) =>
         reverseDuration: Duration(milliseconds: 180),
       );
 
-ThemeData buildTheme() {
-  const border = OutlineInputBorder(
+ThemeData buildLightTheme() => _buildTheme(Brightness.light, AppPalette.light);
+
+ThemeData buildDarkTheme() => _buildTheme(Brightness.dark, AppPalette.dark);
+
+ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
+  final border = OutlineInputBorder(
     borderRadius: AppRadius.standard,
-    borderSide: BorderSide(color: AppColors.line),
+    borderSide: BorderSide(color: palette.line),
   );
-  const button = ButtonStyle(
+  final button = const ButtonStyle(
     shape: WidgetStatePropertyAll(AppRadius.compact),
     minimumSize: WidgetStatePropertyAll(Size.square(controlHeight)),
     elevation: WidgetStatePropertyAll(0),
     shadowColor: WidgetStatePropertyAll(Colors.transparent),
     surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
-    overlayColor: inkOverlay,
     splashFactory: NoSplash.splashFactory,
     visualDensity: VisualDensity.standard,
     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
     textStyle: WidgetStatePropertyAll(labelText),
-    padding: WidgetStatePropertyAll(EdgeInsets.symmetric(horizontal: 14)),
-  );
-  const scheme = ColorScheme.dark(
-    primary: Colors.white,
-    onPrimary: AppColors.background,
-    primaryContainer: AppColors.raised,
-    onPrimaryContainer: AppColors.text,
-    secondary: Colors.white,
-    secondaryContainer: AppColors.raisedAlt,
-    onSecondaryContainer: AppColors.text,
-    surface: AppColors.surface,
-    onSurface: AppColors.text,
-    onSurfaceVariant: AppColors.muted,
-    surfaceContainerHighest: AppColors.raised,
-    outline: AppColors.muted,
-    outlineVariant: AppColors.line,
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: AppSpacing.m),
+    ),
+  ).copyWith(overlayColor: palette.inkOverlay);
+  final scheme = ColorScheme(
+    brightness: brightness,
+    primary: palette.primary,
+    onPrimary: palette.background,
+    primaryContainer: palette.raised,
+    onPrimaryContainer: palette.text,
+    secondary: palette.primary,
+    onSecondary: palette.background,
+    secondaryContainer: palette.raisedAlt,
+    onSecondaryContainer: palette.text,
+    surface: palette.surface,
+    onSurface: palette.text,
+    onSurfaceVariant: palette.muted,
+    surfaceContainerHighest: palette.raised,
+    outline: palette.muted,
+    outlineVariant: palette.line,
     surfaceTint: Colors.transparent,
     shadow: Colors.transparent,
-    error: AppColors.error,
+    error: palette.error,
+    onError: brightness == Brightness.dark ? palette.background : Colors.white,
   );
   return ThemeData(
     useMaterial3: true,
     colorScheme: scheme,
-    scaffoldBackgroundColor: AppColors.background,
-    canvasColor: AppColors.surface,
+    extensions: [palette],
+    scaffoldBackgroundColor: palette.background,
+    canvasColor: palette.surface,
     splashFactory: NoSplash.splashFactory,
-    focusColor: AppColors.focus,
-    hoverColor: AppColors.playing,
-    dividerTheme: const DividerThemeData(
-      color: AppColors.line,
-      space: 1,
-      thickness: 1,
-    ),
-    cardTheme: const CardThemeData(
-      color: AppColors.raised,
+    focusColor: palette.focus,
+    hoverColor: palette.playing,
+    dividerTheme: DividerThemeData(color: palette.line, space: 1, thickness: 1),
+    cardTheme: CardThemeData(
+      color: palette.raised,
       shape: AppRadius.shape,
       elevation: 0,
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
     ),
-    dialogTheme: const DialogThemeData(
-      backgroundColor: AppColors.raised,
+    dialogTheme: DialogThemeData(
+      backgroundColor: palette.raised,
       shape: AppRadius.shape,
       elevation: 0,
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
-      titleTextStyle: dialogTitle,
-      contentTextStyle: bodyText,
+      titleTextStyle: dialogTitle.copyWith(color: palette.text),
+      contentTextStyle: bodyText.copyWith(color: palette.text),
     ),
-    bottomSheetTheme: const BottomSheetThemeData(
-      backgroundColor: AppColors.surface,
+    bottomSheetTheme: BottomSheetThemeData(
+      backgroundColor: palette.surface,
       elevation: 0,
       modalElevation: 0,
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(borderRadius: AppRadius.top),
-      constraints: BoxConstraints(maxWidth: 640),
+      constraints: const BoxConstraints(maxWidth: 640),
       showDragHandle: false,
     ),
-    snackBarTheme: const SnackBarThemeData(
-      backgroundColor: AppColors.raised,
-      contentTextStyle: bodyText,
-      actionTextColor: Colors.white,
+    snackBarTheme: SnackBarThemeData(
+      backgroundColor: palette.raised,
+      contentTextStyle: bodyText.copyWith(color: palette.text),
+      actionTextColor: palette.primary,
       elevation: 0,
       shape: AppRadius.shape,
     ),
     filledButtonTheme: FilledButtonThemeData(style: button),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: button.copyWith(
-        side: const WidgetStatePropertyAll(
-          BorderSide(color: AppColors.lineStrong),
-        ),
+        side: WidgetStatePropertyAll(BorderSide(color: palette.lineStrong)),
       ),
     ),
     textButtonTheme: TextButtonThemeData(style: button),
@@ -190,26 +297,27 @@ ThemeData buildTheme() {
     segmentedButtonTheme: SegmentedButtonThemeData(
       style: button.copyWith(
         shape: const WidgetStatePropertyAll(AppRadius.shape),
-        side: const WidgetStatePropertyAll(BorderSide(color: AppColors.line)),
+        side: WidgetStatePropertyAll(BorderSide(color: palette.line)),
         padding: const WidgetStatePropertyAll(
           EdgeInsets.symmetric(horizontal: AppSpacing.s),
         ),
-        backgroundColor: const WidgetStateProperty<Color?>.fromMap({
-          WidgetState.selected: AppColors.raisedAlt,
-          WidgetState.any: AppColors.surface,
+        backgroundColor: WidgetStateProperty<Color?>.fromMap({
+          WidgetState.selected: palette.raisedAlt,
+          WidgetState.any: palette.surface,
         }),
-        foregroundColor: const WidgetStateProperty<Color?>.fromMap({
-          WidgetState.selected: AppColors.text,
-          WidgetState.any: AppColors.muted,
+        foregroundColor: WidgetStateProperty<Color?>.fromMap({
+          WidgetState.selected: palette.text,
+          WidgetState.any: palette.muted,
         }),
       ),
     ),
-    chipTheme: const ChipThemeData(
+    chipTheme: ChipThemeData(
       shape: AppRadius.compact,
-      side: BorderSide(color: AppColors.line),
-      backgroundColor: AppColors.surface,
-      selectedColor: AppColors.raisedAlt,
-      padding: EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      side: BorderSide(color: palette.line),
+      backgroundColor: palette.surface,
+      selectedColor: palette.raisedAlt,
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
       labelStyle: labelText,
       elevation: 0,
       pressElevation: 0,
@@ -220,7 +328,7 @@ ThemeData buildTheme() {
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       filled: true,
-      fillColor: AppColors.background,
+      fillColor: palette.background,
       contentPadding: const EdgeInsets.symmetric(
         horizontal: AppSpacing.m,
         vertical: AppSpacing.m,
@@ -228,40 +336,40 @@ ThemeData buildTheme() {
       border: border,
       enabledBorder: border,
       focusedBorder: border.copyWith(
-        borderSide: const BorderSide(color: AppColors.muted),
+        borderSide: BorderSide(color: palette.muted),
       ),
-      hintStyle: const TextStyle(color: AppColors.muted),
+      hintStyle: TextStyle(color: palette.muted),
     ),
-    searchBarTheme: const SearchBarThemeData(
+    searchBarTheme: SearchBarThemeData(
       elevation: WidgetStatePropertyAll(0),
-      backgroundColor: WidgetStatePropertyAll(AppColors.background),
+      backgroundColor: WidgetStatePropertyAll(palette.background),
       surfaceTintColor: WidgetStatePropertyAll(Colors.transparent),
       shadowColor: WidgetStatePropertyAll(Colors.transparent),
       shape: WidgetStatePropertyAll(AppRadius.shape),
     ),
-    navigationBarTheme: const NavigationBarThemeData(
+    navigationBarTheme: NavigationBarThemeData(
       elevation: 0,
       indicatorShape: AppRadius.compact,
-      backgroundColor: AppColors.surface,
-      indicatorColor: AppColors.raisedAlt,
+      backgroundColor: palette.surface,
+      indicatorColor: palette.raisedAlt,
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
     ),
-    popupMenuTheme: const PopupMenuThemeData(
+    popupMenuTheme: PopupMenuThemeData(
       elevation: 0,
-      color: AppColors.raised,
+      color: palette.raised,
       surfaceTintColor: Colors.transparent,
       shadowColor: Colors.transparent,
       shape: RoundedRectangleBorder(
         borderRadius: AppRadius.standard,
-        side: BorderSide(color: AppColors.lineStrong),
+        side: BorderSide(color: palette.lineStrong),
       ),
     ),
-    textTheme: const TextTheme(
-      titleLarge: pageTitle,
-      titleMedium: titleText,
-      bodyMedium: bodyText,
-      bodySmall: metaText,
+    textTheme: TextTheme(
+      titleLarge: pageTitle.copyWith(color: palette.text),
+      titleMedium: titleText.copyWith(color: palette.text),
+      bodyMedium: bodyText.copyWith(color: palette.text),
+      bodySmall: _metaText.copyWith(color: palette.muted),
       labelLarge: labelText,
     ),
   );

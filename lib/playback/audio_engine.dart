@@ -3,12 +3,15 @@ import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
 
+import 'equalizer.dart';
+
 abstract class AudioEngine {
   Stream<Duration> get positionStream;
   Stream<Duration> get durationStream;
   Stream<void> get completeStream;
   Stream<bool> get playingStream;
   Stream<String> get errorStream;
+  EqualizerControl? get equalizer => null;
 
   Future<void> setSource(String filePath);
   Future<Duration?> sourceDuration() async => null;
@@ -16,6 +19,7 @@ abstract class AudioEngine {
   Future<void> pause();
   Future<void> seek(Duration position);
   Future<void> setVolume(double volume);
+  Future<void> setPlaybackRate(double rate) async {}
   Future<void> clearSource() => pause();
   Future<void> dispose();
 }
@@ -35,6 +39,10 @@ class AudioPlayersEngine extends AudioEngine {
   }
 
   final _player = AudioPlayer();
+  @override
+  late final EqualizerControl? equalizer = Platform.isAndroid
+      ? AndroidEqualizer(_player.playerId)
+      : null;
   final _errors = StreamController<String>.broadcast();
   late final StreamSubscription<AudioEvent> _events;
   bool _configured = false;
@@ -83,6 +91,8 @@ class AudioPlayersEngine extends AudioEngine {
   Future<void> seek(Duration position) => _player.seek(position);
   @override
   Future<void> setVolume(double volume) => _player.setVolume(volume);
+  @override
+  Future<void> setPlaybackRate(double rate) => _player.setPlaybackRate(rate);
   @override
   Future<void> clearSource() => _player.release();
 

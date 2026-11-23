@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../models/player_snapshot.dart';
 import '../models/track.dart';
+import 'atomic_json.dart';
 
 abstract class LibraryStore {
   final warnings = <String>[];
@@ -61,31 +62,8 @@ class FileLibraryStore extends LibraryStore {
     }
   }
 
-  Future<void> _write(String name, Map<String, Object?> json) async {
-    await directory.create(recursive: true);
-    final file = File(_path(name));
-    final temp = File('${file.path}.tmp');
-    final backup = File('${file.path}.bak');
-    await temp.writeAsString(jsonEncode(json), flush: true);
-    try {
-      await temp.rename(file.path);
-    } on FileSystemException {
-      if (!await file.exists()) rethrow;
-      if (await backup.exists()) await backup.delete();
-      await file.rename(backup.path);
-      try {
-        await temp.rename(file.path);
-      } on FileSystemException {
-        await backup.rename(file.path);
-        rethrow;
-      }
-    }
-    try {
-      if (await backup.exists()) await backup.delete();
-    } on FileSystemException {
-      // The new file is already committed.
-    }
-  }
+  Future<void> _write(String name, Map<String, Object?> json) =>
+      writeJsonAtomically(File(_path(name)), json);
 
   @override
   Future<List<Track>> load() => _read('library.json', <Track>[], (json) {

@@ -15,12 +15,12 @@ class SeekBar extends StatefulWidget {
     this.keyboardStep = .05,
     this.trackHeight = 3,
     this.hitHeight = controlHeight,
-    this.color = Colors.white,
-    this.trackColor = AppColors.lineStrong,
+    this.color,
+    this.trackColor,
   });
 
   final double progress, keyboardStep, trackHeight, hitHeight;
-  final Color color, trackColor;
+  final Color? color, trackColor;
   final ValueChanged<double>? onSeekStart, onSeekUpdate, onSeekEnd;
   final VoidCallback? onSeekCancel;
   final String semanticsLabel;
@@ -72,6 +72,7 @@ class _SeekBarState extends State<SeekBar> {
     onDecrease: _interactive ? () => _commit(_progress - .05) : null,
     child: LayoutBuilder(
       builder: (context, constraints) {
+        final palette = context.palette;
         final width = constraints.maxWidth;
         double valueAt(Offset position) =>
             width > 0 ? _safe(position.dx / width) : 0;
@@ -84,8 +85,10 @@ class _SeekBarState extends State<SeekBar> {
               child: CustomPaint(
                 painter: _SeekBarPainter(
                   progress: _progress,
-                  color: widget.color,
-                  trackColor: _focused ? AppColors.muted : widget.trackColor,
+                  color: widget.color ?? palette.primary,
+                  trackColor: _focused
+                      ? palette.muted
+                      : widget.trackColor ?? palette.lineStrong,
                 ),
               ),
             ),
