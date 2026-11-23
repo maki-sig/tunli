@@ -136,14 +136,14 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
                 ),
                 child: Row(
                   children: [
-                    Artwork(
-                      label: group.name,
-                      size: 64,
-                      path: group.kind == GroupKind.album
-                          ? group.tracks.first.artPath
-                          : null,
-                    ),
-                    const SizedBox(width: AppSpacing.m),
+                    if (group.kind == GroupKind.album) ...[
+                      Artwork(
+                        label: group.name,
+                        size: 64,
+                        path: group.tracks.first.artPath,
+                      ),
+                      const SizedBox(width: AppSpacing.m),
+                    ],
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,

@@ -322,7 +322,7 @@ class _GroupRow extends StatelessWidget {
         ),
         child: Row(
           children: [
-            if (group.kind != GroupKind.genre) ...[
+            if (group.kind == GroupKind.album) ...[
               Artwork(
                 label: group.name,
                 size: 40,

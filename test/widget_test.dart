@@ -949,6 +949,51 @@ void main() {
     },
   );
 
+  testWidgets('library artwork appears on albums and track rows', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(800, 600);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final track = a.copyWith(artPath: 'art/original.png');
+    await _pumpApp(tester, [track]);
+    await _nav(tester, 'Library');
+    final artwork = find.descendant(
+      of: find.byType(LibraryPage),
+      matching: find.byType(Artwork),
+    );
+
+    void expectArtwork(List<double> sizes) {
+      final covers = tester.widgetList<Artwork>(artwork);
+      expect(covers.map((cover) => cover.size), unorderedEquals(sizes));
+      expect(covers.map((cover) => cover.path), everyElement(track.artPath));
+    }
+
+    for (final (tab, name, hasGroupArtwork) in [
+      ('Artists', track.artist, false),
+      ('Genres', track.genre, false),
+      ('Albums', track.album, true),
+    ]) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      expectArtwork([if (hasGroupArtwork) 40]);
+
+      await tester.tap(find.text(name));
+      await tester.pumpAndSettle();
+      expectArtwork([if (hasGroupArtwork) 64, 44]);
+      await tester.tap(find.byTooltip('Back to library'));
+      await tester.pumpAndSettle();
+    }
+
+    tester.view.physicalSize = const Size(520, 600);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const PageStorageKey('library-album-grid')), findsOne);
+    expect(tester.widget<Artwork>(artwork).path, track.artPath);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('import waits for metadata, marks duplicates and accepts edits', (
     tester,
   ) async {
