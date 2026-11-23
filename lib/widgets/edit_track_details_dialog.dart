@@ -388,8 +388,6 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
         isDense: true,
         contentPadding: const EdgeInsets.all(AppSpacing.s),
         labelText: label,
-        labelStyle: const TextStyle(fontSize: 13),
-        floatingLabelStyle: const TextStyle(fontSize: 16),
         errorMaxLines: 2,
         hintText: switch (label) {
           'Title' => 'Unknown title',

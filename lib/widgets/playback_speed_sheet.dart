@@ -30,25 +30,25 @@ class _PlaybackSpeedSheet extends StatefulWidget {
 
 class _PlaybackSpeedSheetState extends State<_PlaybackSpeedSheet> {
   static const _presets = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+  double? _draft;
   bool _applying = false;
   bool _failed = false;
 
-  Future<void> _select(double? speed) async {
-    if (speed == null || _applying) return;
+  Future<void> _select(double speed) async {
+    if (_applying) return;
     setState(() {
+      _draft = speed;
       _applying = true;
       _failed = false;
     });
-    final applied = await widget.player.setSpeed(speed);
+    final player = widget.player;
+    final applied = player.speed == speed || await player.setSpeed(speed);
     if (!mounted) return;
-    if (applied && ModalRoute.of(context)?.isCurrent == true) {
-      Navigator.pop(context);
-    } else {
-      setState(() {
-        _applying = false;
-        _failed = !applied;
-      });
-    }
+    setState(() {
+      _draft = null;
+      _applying = false;
+      _failed = !applied;
+    });
   }
 
   @override
@@ -56,15 +56,18 @@ class _PlaybackSpeedSheetState extends State<_PlaybackSpeedSheet> {
     top: false,
     child: SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
-        AppSpacing.edge,
+        AppSpacing.l,
         AppSpacing.s,
-        AppSpacing.edge,
+        AppSpacing.l,
         AppSpacing.l,
       ),
       child: ListenableBuilder(
         listenable: widget.player,
         builder: (context, _) {
-          final current = widget.player.speed;
+          final current = (_draft ?? widget.player.speed).clamp(
+            _presets.first,
+            _presets.last,
+          );
           return Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -80,36 +83,48 @@ class _PlaybackSpeedSheetState extends State<_PlaybackSpeedSheet> {
                   IconButton(
                     tooltip: 'Close playback speed',
                     onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.close),
+                    icon: const Icon(Icons.close, size: 20),
                   ),
                 ],
               ),
-              if (!_presets.contains(current))
-                Text(
-                  'Current speed ${formatPlaybackSpeed(current)}',
-                  style: context.metaText,
-                ),
-              RadioGroup<double>(
-                groupValue: current,
-                onChanged: _select,
-                child: Column(
-                  children: [
-                    for (final speed in _presets)
-                      RadioListTile<double>(
-                        value: speed,
-                        enabled: !_applying,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text(
-                          speed == 1
-                              ? '1x (Normal)'
-                              : formatPlaybackSpeed(speed),
-                          style: bodyText,
-                        ),
-                      ),
-                  ],
+              Text(
+                formatPlaybackSpeed(current),
+                textAlign: TextAlign.center,
+                style: dialogTitle,
+              ),
+              SizedBox(
+                height: controlHeight,
+                child: Slider(
+                  value: current,
+                  min: _presets.first,
+                  max: _presets.last,
+                  divisions: _presets.length - 1,
+                  label: 'Playback speed',
+                  showValueIndicator: ShowValueIndicator.never,
+                  semanticFormatterCallback: formatPlaybackSpeed,
+                  onChanged: _applying
+                      ? null
+                      : (speed) => setState(() => _draft = speed),
+                  onChangeEnd: _select,
                 ),
               ),
-              if (_failed)
+              ExcludeSemantics(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      for (final speed in [0.5, 1.0, 1.5, 2.0])
+                        Text(
+                          formatPlaybackSpeed(speed),
+                          style: context.metaText,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+              if (_failed) ...[
+                const SizedBox(height: AppSpacing.xs),
                 Semantics(
                   liveRegion: true,
                   child: Text(
@@ -119,6 +134,7 @@ class _PlaybackSpeedSheetState extends State<_PlaybackSpeedSheet> {
                     ),
                   ),
                 ),
+              ],
             ],
           );
         },

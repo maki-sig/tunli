@@ -437,7 +437,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
             textAlign: TextAlign.center,
             maxLines: compact ? 1 : 2,
             overflow: TextOverflow.ellipsis,
-            style: compact ? titleText.copyWith(fontSize: 16) : pageTitle,
+            style: compact ? compactPlayerTitle : pageTitle,
           ),
           SizedBox(height: authorGap),
           Text(

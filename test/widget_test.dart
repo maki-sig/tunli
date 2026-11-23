@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
@@ -312,7 +313,7 @@ void main() {
     },
   );
 
-  testWidgets('playback speed shows presets and applies without pausing', (
+  testWidgets('speed slider previews presets and applies without pausing', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -323,51 +324,88 @@ void main() {
       tester.view.resetDevicePixelRatio();
       tester.platformDispatcher.clearTextScaleFactorTestValue();
     });
-    final app = await _pumpApp(tester, [a, b]);
-    await tester.tap(find.text(a.title));
-    await tester.pumpAndSettle();
-    await _openPlayer(tester, a.title);
+    final semantics = tester.ensureSemantics();
+    try {
+      final app = await _pumpApp(tester, [a, b]);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, a.title);
 
-    final speed = find.byKey(const ValueKey('full-player-speed'));
-    Finder label(String value) =>
-        find.descendant(of: speed, matching: find.text(value));
-    expect(label('1x'), findsOneWidget);
-    await tester.tap(speed);
-    await tester.pumpAndSettle();
-    expect(find.text('Playback speed'), findsOneWidget);
-    expect(find.byType(RadioListTile<double>), findsNWidgets(7));
-    expect(
-      tester
-          .widget<RadioGroup<double>>(find.byType(RadioGroup<double>))
-          .groupValue,
-      1.0,
-    );
+      final speed = find.byKey(const ValueKey('full-player-speed'));
+      Finder label(String value) =>
+          find.descendant(of: speed, matching: find.text(value));
+      expect(label('1x'), findsOneWidget);
+      await tester.tap(speed);
+      await tester.pumpAndSettle();
+      expect(find.text('Playback speed'), findsOneWidget);
+      final slider = find.byType(Slider);
+      Slider sliderWidget() => tester.widget<Slider>(slider);
+      expect(sliderWidget().min, 0.5);
+      expect(sliderWidget().max, 2.0);
+      expect(sliderWidget().divisions, 6);
+      expect(sliderWidget().value, 1.0);
+      expect(tester.getSize(slider).height, controlHeight);
+      expect(tester.getSize(find.byType(BottomSheet)).height, lessThan(240));
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.label == 'Playback speed' && node.value == '1x',
+        ),
+        findsOne,
+      );
 
-    app.engine.rejectRate = true;
-    await tester.tap(find.text('1.75x'));
-    await tester.pumpAndSettle();
-    expect(find.text('Playback speed could not be changed.'), findsOneWidget);
-    expect(app.player.speed, 1.0);
-    expect(app.player.isPlaying, isTrue);
+      Offset pointAt(double fraction) {
+        final bounds = tester.getRect(slider);
+        return Offset(bounds.left + bounds.width * fraction, bounds.center.dy);
+      }
 
-    app.engine.rejectRate = false;
-    await tester.tap(find.text('1.75x'));
-    await tester.pumpAndSettle();
-    expect(find.text('Playback speed'), findsNothing);
-    expect(label('1.75x'), findsOneWidget);
-    expect(app.engine.rate, 1.75);
-    expect(app.engine.sourceCalls, [a.filePath]);
-    expect(app.player.isPlaying, isTrue);
+      app.engine.rejectRate = true;
+      await tester.tapAt(pointAt(.82));
+      await tester.pumpAndSettle();
+      expect(find.text('Playback speed could not be changed.'), findsOneWidget);
+      expect(app.player.speed, 1.0);
+      expect(sliderWidget().value, 1.0);
+      expect(app.player.isPlaying, isTrue);
 
-    await tester.tap(speed);
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<RadioGroup<double>>(find.byType(RadioGroup<double>))
-          .groupValue,
-      1.75,
-    );
-    expect(tester.takeException(), isNull);
+      app.engine.rejectRate = false;
+      final drag = await tester.startGesture(pointAt(1 / 3));
+      await drag.moveTo(pointAt(.82));
+      await tester.pump();
+      expect(sliderWidget().value, 1.75);
+      expect(app.player.speed, 1.0);
+      await drag.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Playback speed'), findsOneWidget);
+      expect(find.text('Playback speed could not be changed.'), findsNothing);
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.label == 'Playback speed' && node.value == '1.75x',
+        ),
+        findsOne,
+      );
+      expect(label('1.75x'), findsOneWidget);
+      expect(app.engine.rate, 1.75);
+      expect(app.engine.sourceCalls, [a.filePath]);
+      expect(app.player.isPlaying, isTrue);
+      expect((await app.library.store.loadPlayer())?.speed, 1.75);
+
+      await tester.tap(find.byTooltip('Close playback speed'));
+      await tester.pumpAndSettle();
+      await tester.tap(speed);
+      await tester.pumpAndSettle();
+      expect(sliderWidget().value, 1.75);
+      tester.semantics.performAction(
+        find.semantics.byPredicate(
+          (node) => node.label == 'Playback speed' && node.value == '1.75x',
+        ),
+        SemanticsAction.increase,
+      );
+      await tester.pumpAndSettle();
+      expect(sliderWidget().value, 2.0);
+      expect((await app.library.store.loadPlayer())?.speed, 2.0);
+      expect(tester.takeException(), isNull);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets(

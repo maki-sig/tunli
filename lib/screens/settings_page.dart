@@ -36,6 +36,7 @@ class SettingsPage extends StatelessWidget {
                     key: const ValueKey('settings-theme-mode'),
                     initialValue: settings.themeMode,
                     isExpanded: true,
+                    style: Theme.of(context).textTheme.bodyMedium,
                     decoration: const InputDecoration(),
                     dropdownColor: Theme.of(context).popupMenuTheme.color,
                     borderRadius: AppRadius.standard,

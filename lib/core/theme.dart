@@ -171,6 +171,7 @@ const titleText = TextStyle(
   height: 1.25,
   fontWeight: FontWeight.w600,
 );
+final compactPlayerTitle = titleText.copyWith(fontSize: 16);
 const bodyText = TextStyle(fontSize: 13, height: 1.35);
 const _metaText = TextStyle(fontSize: 11, height: 1.3);
 const _sectionText = TextStyle(
@@ -185,6 +186,8 @@ const labelText = TextStyle(
   letterSpacing: 0,
 );
 const dialogTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
+// InputDecorator scales the floating label to 75%, yielding a 12 px label.
+const _floatingLabelText = TextStyle(fontSize: 16);
 const controlHeight = 44.0;
 
 AnimationStyle modalAnimation(BuildContext context) =>
@@ -200,6 +203,8 @@ ThemeData buildLightTheme() => _buildTheme(Brightness.light, AppPalette.light);
 ThemeData buildDarkTheme() => _buildTheme(Brightness.dark, AppPalette.dark);
 
 ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
+  final bodyStyle = bodyText.copyWith(color: palette.text);
+  final metaStyle = _metaText.copyWith(color: palette.muted);
   final border = OutlineInputBorder(
     borderRadius: AppRadius.standard,
     borderSide: BorderSide(color: palette.line),
@@ -263,7 +268,7 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
       shadowColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       titleTextStyle: dialogTitle.copyWith(color: palette.text),
-      contentTextStyle: bodyText.copyWith(color: palette.text),
+      contentTextStyle: bodyStyle,
     ),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: palette.surface,
@@ -277,7 +282,7 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: palette.raised,
-      contentTextStyle: bodyText.copyWith(color: palette.text),
+      contentTextStyle: bodyStyle,
       actionTextColor: palette.primary,
       elevation: 0,
       shape: AppRadius.shape,
@@ -338,7 +343,27 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
       focusedBorder: border.copyWith(
         borderSide: BorderSide(color: palette.muted),
       ),
-      hintStyle: TextStyle(color: palette.muted),
+      labelStyle: bodyText,
+      floatingLabelStyle: _floatingLabelText,
+      hintStyle: bodyText.copyWith(color: palette.muted),
+    ),
+    dropdownMenuTheme: DropdownMenuThemeData(textStyle: bodyStyle),
+    listTileTheme: ListTileThemeData(
+      titleTextStyle: bodyStyle,
+      subtitleTextStyle: metaStyle,
+    ),
+    sliderTheme: SliderThemeData(
+      trackHeight: 2,
+      inactiveTrackColor: palette.muted,
+      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+      tickMarkShape: SliderTickMarkShape.noTickMark,
+    ),
+    radioTheme: const RadioThemeData(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
+    ),
+    switchTheme: const SwitchThemeData(
+      materialTapTargetSize: MaterialTapTargetSize.padded,
     ),
     searchBarTheme: SearchBarThemeData(
       elevation: WidgetStatePropertyAll(0),
@@ -368,8 +393,9 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
     textTheme: TextTheme(
       titleLarge: pageTitle.copyWith(color: palette.text),
       titleMedium: titleText.copyWith(color: palette.text),
-      bodyMedium: bodyText.copyWith(color: palette.text),
-      bodySmall: _metaText.copyWith(color: palette.muted),
+      bodyLarge: bodyStyle,
+      bodyMedium: bodyStyle,
+      bodySmall: metaStyle,
       labelLarge: labelText,
     ),
   );

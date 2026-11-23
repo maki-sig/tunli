@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../playback/equalizer.dart';
 
@@ -38,34 +39,40 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
   void initState() {
     super.initState();
     if (widget.control case final control?) {
-      unawaited(_update(control.read));
+      unawaited(_read(control));
     }
   }
 
-  Future<void> _update(Future<EqualizerSettings?> Function() change) async {
+  Future<void> _read(EqualizerControl control) =>
+      _update(control.read, 'Equalizer settings could not be loaded.');
+
+  Future<void> _update(
+    Future<EqualizerSettings?> Function() change,
+    String failureMessage,
+  ) async {
     if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
+    var settings = _settings;
+    String? error;
     try {
-      final settings = await change();
-      if (mounted) setState(() => _settings = settings);
+      settings = await change();
     } catch (_) {
-      if (mounted) {
-        setState(() => _error = 'Equalizer settings could not be updated.');
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _draft.clear();
-          _busy = false;
-        });
-      }
+      error = failureMessage;
     }
+    if (!mounted) return;
+    setState(() {
+      _settings = settings;
+      _error = error;
+      _draft.clear();
+      _busy = false;
+    });
   }
 
   Future<void> _openSettings() async {
+    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -84,74 +91,104 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
     final settings = _settings;
     return SafeArea(
       top: false,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.edge,
-          AppSpacing.s,
-          AppSpacing.edge,
-          AppSpacing.l,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxHeight: MediaQuery.sizeOf(context).height * .72,
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: const Text('Equalizer', style: dialogTitle),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.l,
+            AppSpacing.s,
+            AppSpacing.l,
+            AppSpacing.l,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: const Text('Equalizer', style: dialogTitle),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close equalizer',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              if (_error case final message?) ...[
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                    message,
+                    style: context.metaText.copyWith(
+                      color: context.palette.error,
+                    ),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Close equalizer',
-                  onPressed: () => Navigator.pop(context),
-                  icon: const Icon(Icons.close),
-                ),
+                const SizedBox(height: AppSpacing.xs),
               ],
-            ),
-            const SizedBox(height: AppSpacing.s),
-            if (control == null)
-              ..._fallback()
-            else if (settings == null && _busy)
-              const Align(
-                alignment: Alignment.centerLeft,
-                child: SizedBox.square(
-                  dimension: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                ),
-              )
-            else if (settings == null) ...[
-              Text(
-                'The equalizer is unavailable for this playback session.',
-                style: context.metaText,
-              ),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: () => _update(control.read),
-                  child: const Text('Try again'),
-                ),
-              ),
-            ] else
-              ..._controls(control, settings),
-            if (_error case final message?) ...[
-              const SizedBox(height: AppSpacing.s),
-              Semantics(
-                liveRegion: true,
-                child: Text(
-                  message,
-                  style: context.metaText.copyWith(
-                    color: context.palette.error,
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (control == null)
+                        ..._fallback()
+                      else if (settings == null)
+                        _availability(control)
+                      else
+                        ..._controls(control, settings),
+                    ],
                   ),
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
     );
   }
+
+  Widget _availability(EqualizerControl control) => ConstrainedBox(
+    constraints: const BoxConstraints(minHeight: controlHeight * 2),
+    child: _busy
+        ? Semantics(
+            liveRegion: true,
+            child: Wrap(
+              alignment: WrapAlignment.center,
+              runAlignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.s,
+              children: [
+                const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                Text('Loading equalizer…', style: context.metaText),
+              ],
+            ),
+          )
+        : Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'The equalizer is unavailable for this playback session.',
+                style: context.metaText,
+              ),
+              TextButton(
+                onPressed: () => _read(control),
+                child: const Text('Try again'),
+              ),
+            ],
+          ),
+  );
 
   List<Widget> _fallback() {
     final hasSoundSettings = switch (defaultTargetPlatform) {
@@ -166,7 +203,7 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
         style: context.metaText,
       ),
       if (hasSoundSettings) ...[
-        const SizedBox(height: AppSpacing.m),
+        const SizedBox(height: AppSpacing.s),
         Align(
           alignment: Alignment.centerLeft,
           child: OutlinedButton(
@@ -179,68 +216,176 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
   }
 
   List<Widget> _controls(EqualizerControl control, EqualizerSettings settings) {
+    void setEnabled(bool enabled) => _update(
+      () => control.setEnabled(enabled),
+      enabled
+          ? 'The equalizer could not be enabled.'
+          : 'The equalizer could not be disabled.',
+    );
+
     return [
       Text('Applies to Tunli playback.', style: context.metaText),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Enable equalizer'),
-        value: settings.enabled,
-        onChanged: _busy
-            ? null
-            : (enabled) => _update(() => control.setEnabled(enabled)),
-      ),
-      Text('Preset', style: context.metaText),
-      DropdownButton<String>(
-        isExpanded: true,
-        value: settings.presets.contains(settings.preset)
-            ? settings.preset
-            : null,
-        hint: const Text('Custom'),
-        items: [
-          for (final preset in settings.presets)
-            DropdownMenuItem(value: preset, child: Text(preset)),
-        ],
-        onChanged: _busy
-            ? null
-            : (preset) {
-                if (preset != null) _update(() => control.setPreset(preset));
-              },
-      ),
-      for (final (index, band) in settings.bands.indexed) ...[
-        const SizedBox(height: AppSpacing.s),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            Text(_frequency(band.frequency), style: context.metaText),
-            Text(
-              _level(_draft[index] ?? band.level.toDouble()),
-              style: context.metaText,
-            ),
-          ],
+      MergeSemantics(
+        child: InkWell(
+          canRequestFocus: false,
+          excludeFromSemantics: true,
+          overlayColor: context.palette.inkOverlay,
+          onTap: _busy ? null : () => setEnabled(!settings.enabled),
+          child: Row(
+            children: [
+              const Expanded(child: Text('Enable equalizer', style: bodyText)),
+              Switch.adaptive(
+                value: settings.enabled,
+                onChanged: _busy ? null : setEnabled,
+              ),
+            ],
+          ),
         ),
-        Semantics(
-          label: _frequency(band.frequency),
+      ),
+      const SizedBox(height: AppSpacing.xs),
+      _preset(control, settings),
+      if (settings.bands.isNotEmpty) ...[
+        const SizedBox(height: AppSpacing.m),
+        _bands(control, settings),
+      ],
+    ];
+  }
+
+  Widget _preset(EqualizerControl control, EqualizerSettings settings) {
+    final palette = context.palette;
+    return Row(
+      children: [
+        ExcludeSemantics(child: Text('Preset', style: context.metaText)),
+        const SizedBox(width: AppSpacing.m),
+        Expanded(
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: palette.background,
+              border: Border.all(color: palette.lineStrong),
+              borderRadius: AppRadius.standard,
+            ),
+            child: SizedBox(
+              height: controlHeight,
+              child: MergeSemantics(
+                child: Semantics(
+                  label: 'Preset',
+                  child: DropdownButtonHideUnderline(
+                    child: DropdownButton<String>(
+                      isDense: true,
+                      isExpanded: true,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.m,
+                      ),
+                      dropdownColor: palette.raised,
+                      borderRadius: AppRadius.standard,
+                      style: bodyText.copyWith(color: palette.text),
+                      value: settings.presets.contains(settings.preset)
+                          ? settings.preset
+                          : null,
+                      hint: const Text('Custom'),
+                      items: [
+                        for (final preset in settings.presets)
+                          DropdownMenuItem(
+                            value: preset,
+                            child: Text(
+                              preset,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: _busy
+                          ? null
+                          : (preset) {
+                              if (preset != null) {
+                                _update(
+                                  () => control.setPreset(preset),
+                                  'The equalizer preset could not be applied.',
+                                );
+                              }
+                            },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _bands(EqualizerControl control, EqualizerSettings settings) {
+    final palette = context.palette;
+    final accent = settings.enabled ? palette.primary : palette.muted;
+
+    return SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        activeTrackColor: accent,
+        inactiveTrackColor: palette.lineStrong,
+        thumbColor: accent,
+        overlayColor: accent.withValues(alpha: .08),
+      ),
+      child: Column(
+        spacing: AppSpacing.s,
+        children: [
+          for (var index = 0; index < settings.bands.length; index++)
+            _band(control, settings, index),
+        ],
+      ),
+    );
+  }
+
+  Widget _band(
+    EqualizerControl control,
+    EqualizerSettings settings,
+    int index,
+  ) {
+    final band = settings.bands[index];
+    final min = settings.minLevel.toDouble();
+    final max = settings.maxLevel.toDouble();
+    final level = (_draft[index] ?? band.level.toDouble()).clamp(min, max);
+    final frequency = _frequency(band.frequency);
+
+    return Column(
+      children: [
+        ExcludeSemantics(
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(frequency, style: context.metaText),
+              Text(
+                _level(level),
+                style: context.metaText.copyWith(fontFeatures: tabularFigures),
+                textAlign: TextAlign.end,
+              ),
+            ],
+          ),
+        ),
+        SizedBox(
+          height: controlHeight,
           child: Slider(
-            min: settings.minLevel.toDouble(),
-            max: settings.maxLevel.toDouble(),
+            min: min,
+            max: max,
             divisions: math.max(
               1,
               (settings.maxLevel - settings.minLevel) ~/ 100,
             ),
-            value: (_draft[index] ?? band.level.toDouble()).clamp(
-              settings.minLevel.toDouble(),
-              settings.maxLevel.toDouble(),
-            ),
+            value: level,
+            label: frequency,
+            showValueIndicator: ShowValueIndicator.never,
             semanticFormatterCallback: _level,
             onChanged: _busy
                 ? null
-                : (level) => setState(() => _draft[index] = level),
-            onChangeEnd: (level) =>
-                _update(() => control.setBand(index, level.round())),
+                : (value) => setState(() => _draft[index] = value),
+            onChangeEnd: (value) => _update(
+              () => control.setBand(index, value.round()),
+              'The $frequency band could not be updated.',
+            ),
           ),
         ),
       ],
-    ];
+    );
   }
 
   String _level(double level) =>

@@ -146,7 +146,7 @@ class QueueRow extends StatelessWidget {
                   children: [
                     Text(
                       track.title,
-                      style: titleText.copyWith(fontSize: 13),
+                      style: titleText,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
