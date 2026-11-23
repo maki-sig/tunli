@@ -30,35 +30,32 @@ class SettingsPage extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: Material(
-                  color: palette.surface,
-                  shape: RoundedRectangleBorder(
+                child: Semantics(
+                  label: 'Theme',
+                  child: DropdownButtonFormField<ThemeMode>(
+                    key: const ValueKey('settings-theme-mode'),
+                    initialValue: settings.themeMode,
+                    isExpanded: true,
+                    decoration: const InputDecoration(),
+                    dropdownColor: Theme.of(context).popupMenuTheme.color,
                     borderRadius: AppRadius.standard,
-                    side: BorderSide(color: palette.line),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  child: RadioGroup<ThemeMode>(
-                    groupValue: settings.themeMode,
+                    items: const [
+                      DropdownMenuItem(
+                        value: ThemeMode.system,
+                        child: Text('System'),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.light,
+                        child: Text('Light'),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.dark,
+                        child: Text('Dark'),
+                      ),
+                    ],
                     onChanged: (mode) {
                       if (mode != null) settings.setThemeMode(mode);
                     },
-                    child: const Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        RadioListTile(
-                          value: ThemeMode.system,
-                          title: Text('System'),
-                        ),
-                        RadioListTile(
-                          value: ThemeMode.light,
-                          title: Text('Light'),
-                        ),
-                        RadioListTile(
-                          value: ThemeMode.dark,
-                          title: Text('Dark'),
-                        ),
-                      ],
-                    ),
                   ),
                 ),
               ),

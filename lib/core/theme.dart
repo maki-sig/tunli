@@ -318,7 +318,7 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
       selectedColor: palette.raisedAlt,
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
       labelPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-      labelStyle: labelText,
+      labelStyle: labelText.copyWith(color: palette.text),
       elevation: 0,
       pressElevation: 0,
       surfaceTintColor: Colors.transparent,

@@ -3,7 +3,9 @@ import 'dart:async';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart'
     show debugDefaultTargetPlatformOverride;
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show PointerDeviceKind, PointerScrollEvent;
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -114,12 +116,16 @@ class _FakeImport extends ImportService {
 
 class _MemorySettingsStore implements SettingsStore {
   ThemeMode mode = ThemeMode.system;
+  bool rejectSave = false;
 
   @override
   Future<ThemeMode> load() async => mode;
 
   @override
-  Future<void> save(ThemeMode value) async => mode = value;
+  Future<void> save(ThemeMode value) async {
+    if (rejectSave) throw StateError('Simulated save failure');
+    mode = value;
+  }
 }
 
 Future<
@@ -131,6 +137,7 @@ _pumpApp(
   bool fakeImport = false,
   void Function(_FakeImport)? onImporter,
   SettingsStore? settingsStore,
+  Key? repaintBoundaryKey,
 }) async {
   final library = LibraryController(InMemoryLibraryStore(tracks: tracks));
   await library.load();
@@ -140,14 +147,17 @@ _pumpApp(
   await settings.load();
   final importer = fakeImport ? _FakeImport(library) : null;
   if (importer != null) onImporter?.call(importer);
+  final app = TunliApp(
+    library: library,
+    player: player,
+    settings: settings,
+    importer: importer,
+    debounce: Duration.zero,
+  );
   await tester.pumpWidget(
-    TunliApp(
-      library: library,
-      player: player,
-      settings: settings,
-      importer: importer,
-      debounce: Duration.zero,
-    ),
+    repaintBoundaryKey == null
+        ? app
+        : RepaintBoundary(key: repaintBoundaryKey, child: app),
   );
   await tester.pumpAndSettle();
   return (player: player, engine: engine, library: library);
@@ -178,6 +188,9 @@ Future<void> _openPlayer(WidgetTester tester, String title) async {
   await tester.pumpAndSettle();
 }
 
+Finder _inFullPlayer(Finder matching) =>
+    find.descendant(of: find.byType(FullPlayerPage), matching: matching);
+
 Future<void> _selectTrackAction(
   WidgetTester tester,
   String title,
@@ -190,6 +203,14 @@ Future<void> _selectTrackAction(
 }
 
 Finder _metadataField(String label) => find.widgetWithText(TextField, label);
+
+final _themeDropdown = find.byKey(const ValueKey('settings-theme-mode'));
+
+Future<void> _selectTheme(WidgetTester tester, String name) async {
+  await tester.tap(_themeDropdown);
+  await tester.pumpAndSettle();
+  await tester.tap(find.text(name).hitTestable().last);
+}
 
 Future<void> _enterMetadata(
   WidgetTester tester,
@@ -424,8 +445,8 @@ void main() {
         findsOneWidget,
       );
       await _openPlayer(tester, 'New Dawn');
-      expect(find.text('New Dawn'), findsOneWidget);
-      expect(find.text('Aria · Daybreak'), findsOneWidget);
+      expect(_inFullPlayer(find.text('New Dawn')), findsOneWidget);
+      expect(_inFullPlayer(find.text('Aria · Daybreak')), findsOneWidget);
       expect(app.player.current, same(updated));
       expect(app.player.position, position);
       expect(app.player.isPlaying, isTrue);
@@ -529,6 +550,85 @@ void main() {
     expect(find.text('Edit Details'), findsNothing);
     expect(saved?.title, 'Retained draft');
   });
+
+  for (final width in [320.0, 680.0]) {
+    testWidgets(
+      'edit details keeps cover actions beside the preview at $width px',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = Size(width, 568);
+        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+        addTearDown(() {
+          tester.view.resetPhysicalSize();
+          tester.view.resetDevicePixelRatio();
+          tester.platformDispatcher.clearTextScaleFactorTestValue();
+        });
+        final track = a.copyWith(artPath: 'art/original.png');
+        await _pumpApp(tester, [track]);
+        await _selectTrackAction(tester, track.title, 'Edit details');
+
+        final panel = find.descendant(
+          of: find.byType(Dialog),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Material && widget.type == MaterialType.card,
+          ),
+        );
+        expect(tester.getSize(panel).width, width == 320 ? 296 : 480);
+        final preview = tester.getRect(
+          find.byKey(const ValueKey('cover-preview')),
+        );
+        expect(preview.width, width == 320 ? 64 : 80);
+        for (final action in [
+          find.widgetWithText(OutlinedButton, 'Change cover'),
+          find.widgetWithText(TextButton, 'Remove cover'),
+        ]) {
+          final button = tester.getRect(action);
+          expect(action.hitTestable(), findsOneWidget);
+          expect(button.left, greaterThan(preview.right));
+          expect(button.top, lessThan(preview.bottom));
+          expect(button.bottom, greaterThan(preview.top));
+          expect(button.height, greaterThanOrEqualTo(44));
+        }
+
+        final yearField = _metadataField('Year');
+        final numberField = _metadataField('Track number');
+        await tester.ensureVisible(numberField);
+        await tester.pumpAndSettle();
+        final year = tester.getRect(yearField);
+        final number = tester.getRect(numberField);
+        if (width == 320) {
+          expect(number.left, year.left);
+          expect(number.top, greaterThan(year.bottom));
+        } else {
+          expect(number.left, greaterThan(year.right));
+          expect(number.top, year.top);
+        }
+        if (width == 320) {
+          final semantics = tester.ensureSemantics();
+          try {
+            final title = _metadataField('Title');
+            await tester.ensureVisible(title);
+            await tester.showKeyboard(title);
+            await tester.pumpAndSettle();
+            expect(find.bySemanticsLabel(RegExp(r'\bTitle\b')), findsWidgets);
+            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+            await tester.pumpAndSettle();
+            final artistInput = find.descendant(
+              of: _metadataField('Artist'),
+              matching: find.byType(EditableText),
+            );
+            expect(
+              tester.widget<EditableText>(artistInput).focusNode.hasFocus,
+              isTrue,
+            );
+          } finally {
+            semantics.dispose();
+          }
+        }
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('cover removal previews fallback and only persists on Save', (
     tester,
@@ -673,12 +773,15 @@ void main() {
       await tester.enterText(find.byType(TextField), 'Absent');
       await tester.pumpAndSettle();
       expect(find.text('Nothing matches “Absent”'), findsOneWidget);
-      await tester.tap(find.byTooltip('Clear search'));
+      await tester.tap(find.byTooltip('Close search'));
       await tester.pumpAndSettle();
       expect(find.text(a.title), findsOneWidget);
       expect(
-        tester.widget<TextField>(find.byType(TextField)).focusNode?.hasFocus,
-        isTrue,
+        tester
+            .widget<EditableText>(find.byType(EditableText))
+            .focusNode
+            .hasFocus,
+        isFalse,
       );
     },
   );
@@ -720,6 +823,12 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       await tester.pumpAndSettle();
       expect(app.engine.seekCalls.last.inSeconds, closeTo(85, 1));
+      await tester.tapAt(
+        Offset(rect.left + rect.width * .5, rect.bottom - 2),
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+      expect(app.engine.seekCalls.last.inSeconds, closeTo(50, 1));
 
       await tester.tap(find.byTooltip('Repeat off'));
       await tester.pumpAndSettle();
@@ -901,7 +1010,7 @@ void main() {
       await tester.pumpAndSettle();
       await _nav(tester, 'Import');
       await _nav(tester, 'Settings');
-      expect(find.text('Dark').hitTestable(), findsOneWidget);
+      expect(_themeDropdown.hitTestable(), findsOneWidget);
       await _openPlayer(tester, track.title);
       expect(
         find.byKey(const ValueKey('full-player-progress')),
@@ -909,8 +1018,19 @@ void main() {
       );
       final bar = find.byKey(const ValueKey('full-player-progress'));
       final art = find.byKey(const ValueKey('full-player-artwork'));
-      final playerTitle = tester.widget<Text>(find.text(track.title));
-      expect(playerTitle.style?.fontSize, height - 44 < 620 ? 16 : 20);
+      final compact = height - 44 < 620;
+      final playerTitle = tester.widget<Text>(
+        _inFullPlayer(find.text(track.title)),
+      );
+      expect(playerTitle.style?.fontSize, compact ? 16 : 20);
+      final seekBar = tester.widget<SeekBar>(bar);
+      final barBounds = tester.getRect(bar);
+      final timerTop = tester.getTopLeft(find.text('0:00')).dy;
+      expect(barBounds.height, 32);
+      expect(
+        timerTop - (barBounds.center.dy + seekBar.trackHeight / 2),
+        moreOrLessEquals(compact ? 14.5 : 16.5),
+      );
       final actions = [
         for (final action in ['share', 'equalizer', 'speed'])
           find.byKey(ValueKey('full-player-$action')),
@@ -939,7 +1059,7 @@ void main() {
           'Next track',
           'Repeat off',
         ])
-          find.byTooltip(tooltip),
+          _inFullPlayer(find.byTooltip(tooltip)),
       ]);
       expect(find.text('View all').hitTestable(), findsOneWidget);
       await tester.tap(find.text('View all'));
@@ -949,32 +1069,98 @@ void main() {
     });
   }
 
-  testWidgets('search actions match the search field height', (tester) async {
+  testWidgets('search fields keep accessible names and aligned actions', (
+    tester,
+  ) async {
     tester.platformDispatcher.textScaleFactorTestValue = 1.3;
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await _pumpApp(tester, [a, b, c]);
+    final semantics = tester.ensureSemantics();
+    try {
+      await _pumpApp(tester, [a, b, c]);
 
-    final tracksSearch = tester
-        .getSize(find.byKey(const ValueKey('tracks-search')))
-        .height;
-    final tracksFilter = tester
-        .getSize(find.byKey(const ValueKey('tracks-filter')))
-        .height;
-    expect(tracksFilter, moreOrLessEquals(tracksSearch));
+      final tracksSearch = tester
+          .getSize(find.byKey(const ValueKey('tracks-search')))
+          .height;
+      final tracksFilter = tester
+          .getSize(find.byKey(const ValueKey('tracks-filter')))
+          .height;
+      expect(tracksFilter, moreOrLessEquals(tracksSearch));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
+        isNull,
+      );
+      expect(find.text('Search tracks'), findsNothing);
+      final tracksSemantics = find.semantics.byLabel('Search tracks');
+      expect(tracksSemantics, findsOne);
+      expect(
+        tracksSemantics
+            .evaluate()
+            .single
+            .getSemanticsData()
+            .flagsCollection
+            .isTextField,
+        isTrue,
+      );
 
-    await _nav(tester, 'Library');
-    final librarySearch = tester
-        .getSize(find.byKey(const ValueKey('library-search-artist')))
-        .height;
-    expect(
-      tester.getSize(find.byKey(const ValueKey('library-filter'))).height,
-      moreOrLessEquals(librarySearch),
-    );
-    expect(
-      tester.getSize(find.byKey(const ValueKey('library-sort'))).height,
-      moreOrLessEquals(librarySearch),
-    );
+      await _nav(tester, 'Library');
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).decoration!.hintText,
+        isNull,
+      );
+      expect(find.text('Search artists'), findsNothing);
+      expect(find.semantics.byLabel('Search artists'), findsOne);
+      final librarySearch = tester
+          .getSize(find.byKey(const ValueKey('library-search-artist')))
+          .height;
+      expect(
+        tester.getSize(find.byKey(const ValueKey('library-filter'))).height,
+        moreOrLessEquals(librarySearch),
+      );
+      expect(
+        tester.getSize(find.byKey(const ValueKey('library-sort'))).height,
+        moreOrLessEquals(librarySearch),
+      );
+    } finally {
+      semantics.dispose();
+    }
   });
+
+  testWidgets(
+    'close search exits typing with either a pointer or the keyboard',
+    (tester) async {
+      await _pumpApp(tester, [a, b, c]);
+      final field = find.byType(TextField);
+      final close = find.byTooltip('Close search');
+      final input = tester.widget<EditableText>(find.byType(EditableText));
+      expect(close, findsNothing);
+
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      expect(input.controller.text, isEmpty);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(close.hitTestable(), findsOneWidget);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(input.focusNode.hasFocus, isFalse);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(close, findsNothing);
+
+      await tester.enterText(field, b.title);
+      await tester.pumpAndSettle();
+      expect(input.controller.text, b.title);
+      expect(find.text(a.title), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pumpAndSettle();
+      expect(input.focusNode.hasFocus, isFalse);
+      expect(close.hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(input.controller.text, isEmpty);
+      expect(find.text(a.title), findsOneWidget);
+      expect(tester.testTextInput.isVisible, isFalse);
+      expect(close, findsNothing);
+    },
+  );
 
   testWidgets('bottom navigation keeps accessible icon destinations', (
     tester,
@@ -1028,9 +1214,8 @@ void main() {
     await _nav(tester, 'Settings');
     final page = find.byType(SettingsPage);
     ThemeData theme() => Theme.of(tester.element(page));
-    ThemeMode? selected() => tester
-        .widget<RadioGroup<ThemeMode>>(find.byType(RadioGroup<ThemeMode>))
-        .groupValue;
+    ThemeMode? selected() =>
+        tester.state<FormFieldState<ThemeMode>>(_themeDropdown).value;
 
     expect(selected(), ThemeMode.system);
     expect(theme().brightness, Brightness.dark);
@@ -1038,13 +1223,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(theme().brightness, Brightness.light);
 
-    await tester.tap(find.text('Dark'));
+    await _selectTheme(tester, 'Dark');
     await tester.pumpAndSettle();
     expect(selected(), ThemeMode.dark);
     expect(theme().scaffoldBackgroundColor, AppPalette.dark.background);
     expect(store.mode, ThemeMode.dark);
     dispatcher.platformBrightnessTestValue = Brightness.dark;
-    await tester.tap(find.text('Light'));
+    await _selectTheme(tester, 'Light');
     await tester.pumpAndSettle();
     expect(selected(), ThemeMode.light);
     expect(theme().scaffoldBackgroundColor, AppPalette.light.background);
@@ -1052,6 +1237,16 @@ void main() {
     expect(app.player.current, a);
     expect(app.player.isPlaying, isTrue);
     expect(app.engine.sourceCalls, [a.filePath]);
+
+    await _nav(tester, 'Tracks');
+    await tester.tap(find.byTooltip('Filter and sort tracks'));
+    await tester.pumpAndSettle();
+    for (final chip in ['Title', 'Rock']) {
+      final textStyle = DefaultTextStyle.of(tester.element(find.text(chip)));
+      expect(textStyle.style.color, AppPalette.light.text);
+    }
+    await tester.tap(find.byTooltip('Close filters'));
+    await tester.pumpAndSettle();
 
     await _openPlayer(tester, a.title);
     final fullPlayer = find.byType(FullPlayerPage);
@@ -1075,11 +1270,171 @@ void main() {
     await _nav(tester, 'Settings');
     expect(selected(), ThemeMode.light);
     expect(theme().brightness, Brightness.light);
-    await tester.tap(find.text('System'));
+    await _selectTheme(tester, 'System');
     await tester.pumpAndSettle();
     expect(selected(), ThemeMode.system);
     expect(theme().brightness, Brightness.dark);
     expect(store.mode, ThemeMode.system);
+  });
+
+  testWidgets('the theme dropdown is labeled and supports keyboard selection', (
+    tester,
+  ) async {
+    final semantics = tester.ensureSemantics();
+    try {
+      final store = _MemorySettingsStore();
+      await _pumpApp(tester, [], settingsStore: store);
+      await _nav(tester, 'Settings');
+      expect(find.text('Theme'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp(r'\bTheme\b')), findsWidgets);
+      expect(find.bySemanticsLabel(RegExp(r'\bSystem\b')), findsWidgets);
+
+      bool dropdownHasFocus() =>
+          FocusManager.instance.primaryFocus?.context
+              ?.findAncestorWidgetOfExactType<DropdownButton<ThemeMode>>() !=
+          null;
+      for (var i = 0; i < 6 && !dropdownHasFocus(); i++) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pumpAndSettle();
+      }
+      expect(dropdownHasFocus(), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(find.text('Dark').hitTestable(), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(store.mode, ThemeMode.light);
+      expect(find.bySemanticsLabel(RegExp(r'\bLight\b')), findsWidgets);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('theme animates changes and keeps save retries local', (
+    tester,
+  ) async {
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+    final store = _MemorySettingsStore()
+      ..mode = ThemeMode.light
+      ..rejectSave = true;
+    await _pumpApp(tester, [], settingsStore: store);
+    await _nav(tester, 'Settings');
+    final page = find.byType(SettingsPage);
+    final material = find.byType(MaterialApp);
+    Color background() => tester.element(page).palette.background;
+
+    expect(
+      tester.widget<MaterialApp>(material).themeAnimationCurve,
+      Curves.easeOut,
+    );
+    expect(
+      tester.widget<MaterialApp>(material).themeAnimationDuration,
+      const Duration(milliseconds: 220),
+    );
+    await _selectTheme(tester, 'Dark');
+    await tester.pump();
+    expect(background(), AppPalette.light.background);
+    await tester.pump(const Duration(milliseconds: 110));
+    expect(
+      background(),
+      isNot(anyOf(AppPalette.light.background, AppPalette.dark.background)),
+    );
+    await tester.pumpAndSettle();
+    expect(background(), AppPalette.dark.background);
+    expect(find.text('Theme preference could not be saved.'), findsOneWidget);
+
+    final darkApp = tester.widget<MaterialApp>(material);
+    store.rejectSave = false;
+    await tester.tap(find.text('Try again'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<MaterialApp>(material), same(darkApp));
+    expect(find.text('Try again'), findsNothing);
+    expect(store.mode, ThemeMode.dark);
+
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    await tester.pump();
+    expect(
+      tester.widget<MaterialApp>(material).themeAnimationDuration,
+      Duration.zero,
+    );
+    await _selectTheme(tester, 'Light');
+    await tester.pump();
+    expect(background(), AppPalette.light.background);
+  });
+
+  testWidgets('a short pull reveals Tracks behind the modal barrier', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final semantics = tester.ensureSemantics();
+    try {
+      const captureKey = ValueKey('backdrop-capture');
+      final app = await _pumpApp(tester, [
+        a,
+        b,
+      ], repaintBoundaryKey: captureKey);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      final playAll = find.text('Play all');
+      final backdropPoint = tester.getCenter(playAll);
+      final backgroundColor = tester.element(playAll).palette.background;
+      expect(playAll.hitTestable(), findsOneWidget);
+      expect(find.semantics.byLabel('Play all'), findsOne);
+      await _openPlayer(tester, a.title);
+
+      final surface = _inFullPlayer(find.byType(Scaffold));
+      final start = tester.getTopLeft(surface).dy;
+      final pull = await tester.startGesture(
+        tester.getCenter(find.text('Now playing')),
+      );
+      await pull.moveBy(const Offset(0, 24));
+      await tester.pump(const Duration(milliseconds: 100));
+      await pull.moveBy(const Offset(0, 65));
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(tester.getTopLeft(surface).dy, greaterThan(backdropPoint.dy));
+      expect(playAll, findsOneWidget);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(captureKey),
+      );
+      final backdropPixel = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData())!;
+          final offset = (20 * image.width + 5) * 4;
+          return Color.fromARGB(
+            bytes.getUint8(offset + 3),
+            bytes.getUint8(offset),
+            bytes.getUint8(offset + 1),
+            bytes.getUint8(offset + 2),
+          );
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(backdropPixel, backgroundColor);
+      expect(playAll.hitTestable(), findsNothing);
+      expect(find.semantics.byLabel('Play all'), findsNothing);
+      await tester.tapAt(backdropPoint);
+      expect(app.engine.sourceCalls, [a.filePath]);
+
+      await pull.up();
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(surface).dy, start);
+      expect(find.text('Now playing'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
   });
 
   testWidgets('player scroll and pulls cooperate at the top edge', (
@@ -1121,13 +1476,47 @@ void main() {
     expect(position.pixels, 0);
 
     final top = tester.getTopLeft(art).dy;
+    final point = tester.getCenter(art);
+    await tester.sendEventToBinding(
+      PointerScrollEvent(position: point, scrollDelta: const Offset(0, 60)),
+    );
+    await tester.pumpAndSettle();
+    expect(position.pixels, closeTo(60, 1));
+    await tester.sendEventToBinding(
+      PointerScrollEvent(position: point, scrollDelta: const Offset(0, -220)),
+    );
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+    expect(tester.getTopLeft(art).dy, top);
+
+    final trackpad = await tester.startGesture(
+      point,
+      kind: PointerDeviceKind.trackpad,
+    );
+    await trackpad.panZoomUpdate(point, pan: const Offset(0, 30));
+    await trackpad.panZoomUpdate(point, pan: const Offset(0, 200));
+    await tester.pump();
+    expect(tester.getTopLeft(art).dy, top);
+    await trackpad.panZoomEnd();
+    await tester.pumpAndSettle();
+    expect(page, findsOneWidget);
+
     final smallPull = await tester.startGesture(tester.getCenter(art));
     await smallPull.moveBy(const Offset(0, 24));
     await tester.pump(const Duration(milliseconds: 100));
+    final afterSlop = tester.getTopLeft(art).dy;
     await smallPull.moveBy(const Offset(0, 18));
     await tester.pump(const Duration(milliseconds: 100));
-    expect(tester.getTopLeft(art).dy, greaterThan(top));
+    final firstMove = tester.getTopLeft(art).dy;
+    await smallPull.moveBy(const Offset(0, 18));
+    await tester.pump(const Duration(milliseconds: 100));
+    final release = tester.getTopLeft(art).dy;
+    expect(release - firstMove, greaterThan(0));
+    expect(release - firstMove, lessThan(firstMove - afterSlop));
     await smallPull.up();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getTopLeft(art).dy, inExclusiveRange(top, release));
     await tester.pumpAndSettle();
     expect(tester.getTopLeft(art).dy, top);
 
@@ -1159,18 +1548,57 @@ void main() {
     expect(find.byType(FullPlayerPage), findsNothing);
   });
 
+  testWidgets('reduced motion snaps and dismisses immediately on a tall view', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1100);
+    final dispatcher = tester.platformDispatcher;
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+      dispatcher.clearAccessibilityFeaturesTestValue();
+    });
+    await _pumpApp(tester, [a]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+
+    final header = find.text('Now playing');
+    final start = tester.getCenter(header);
+    final shortPull = await tester.startGesture(start);
+    await shortPull.moveBy(const Offset(0, 25));
+    await shortPull.moveBy(const Offset(0, 22));
+    await tester.pump();
+    expect(tester.getCenter(header).dy, greaterThan(start.dy));
+    await shortPull.up();
+    await tester.pump();
+    expect(tester.getCenter(header), start);
+
+    // The resisted pull clears the desktop cap on this tall display.
+    await tester.dragFrom(start, const Offset(0, 250));
+    await tester.pump();
+    expect(find.byType(FullPlayerPage), findsNothing);
+  });
+
   testWidgets('keyboard focus traverses search, filter and sort', (
     tester,
   ) async {
     await _pumpApp(tester, [a, b, c]);
     await _nav(tester, 'Library');
-    final search = tester.widget<TextField>(find.byType(TextField));
-    for (var i = 0; i < 5 && !search.focusNode!.hasFocus; i++) {
+    final search = tester.widget<EditableText>(find.byType(EditableText));
+    for (var i = 0; i < 5 && !search.focusNode.hasFocus; i++) {
       await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
     }
-    expect(search.focusNode!.hasFocus, isTrue);
+    expect(search.focusNode.hasFocus, isTrue);
 
+    await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Close search').hitTestable(), findsOneWidget);
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);

@@ -46,6 +46,14 @@ class _EditTrackDetailsDialog extends StatefulWidget {
 
 class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
   static final _digits = RegExp(r'^[0-9]*$');
+  static const _fieldGap = 10.0;
+  static const _buttonStyle = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(controlHeight, 40)),
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: AppSpacing.s),
+    ),
+    tapTargetSize: MaterialTapTargetSize.padded,
+  );
   final _form = GlobalKey<FormState>();
   final _rejectedNumberFields = <String>{};
   late final _fields = {
@@ -201,9 +209,9 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Dialog(
-      constraints: const BoxConstraints(maxWidth: 520),
+      constraints: const BoxConstraints(maxWidth: 480),
       insetPadding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.l,
+        horizontal: AppSpacing.m,
         vertical: AppSpacing.m,
       ),
       child: Column(
@@ -212,7 +220,7 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
         children: [
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppSpacing.edge,
+              AppSpacing.l,
               AppSpacing.s,
               AppSpacing.s,
               0,
@@ -227,7 +235,7 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
                 ),
                 IconButton(
                   tooltip: 'Close editor',
-                  icon: const Icon(Icons.close),
+                  icon: const Icon(Icons.close, size: 20),
                   onPressed: _saving ? null : () => Navigator.pop(context),
                 ),
               ],
@@ -235,15 +243,15 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
           ),
           if (_saveFailed)
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
               child: _error('Track details could not be saved. Try again.'),
             ),
           Flexible(
             child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(
-                AppSpacing.edge,
+                AppSpacing.l,
                 AppSpacing.s,
-                AppSpacing.edge,
+                AppSpacing.l,
                 AppSpacing.xs,
               ),
               child: Form(
@@ -255,7 +263,7 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
                     const SizedBox(height: AppSpacing.l),
                     for (final label in _fields.keys.take(4)) ...[
                       _field(label),
-                      const SizedBox(height: AppSpacing.m),
+                      const SizedBox(height: _fieldGap),
                     ],
                     LayoutBuilder(
                       builder: (context, constraints) =>
@@ -264,14 +272,14 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Expanded(child: _field('Year')),
-                                const SizedBox(width: AppSpacing.m),
+                                const SizedBox(width: _fieldGap),
                                 Expanded(child: _field('Track number')),
                               ],
                             )
                           : Column(
                               children: [
                                 _field('Year'),
-                                const SizedBox(height: AppSpacing.m),
+                                const SizedBox(height: _fieldGap),
                                 _field('Track number'),
                               ],
                             ),
@@ -283,9 +291,9 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
           ),
           Padding(
             padding: const EdgeInsets.fromLTRB(
-              AppSpacing.edge,
+              AppSpacing.l,
               AppSpacing.s,
-              AppSpacing.edge,
+              AppSpacing.l,
               AppSpacing.l,
             ),
             child: OverflowBar(
@@ -294,10 +302,12 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
               spacing: AppSpacing.s,
               children: [
                 TextButton(
+                  style: _buttonStyle,
                   onPressed: _saving ? null : () => Navigator.pop(context),
                   child: const Text('Cancel'),
                 ),
                 FilledButton(
+                  style: _buttonStyle,
                   onPressed: _busy ? null : _save,
                   child: Text(_saving ? 'Saving…' : 'Save'),
                 ),
@@ -310,13 +320,6 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
   );
 
   Widget _coverSection() {
-    final preview = Artwork(
-      key: const ValueKey('cover-preview'),
-      label: _value('Album'),
-      size: 96,
-      path: _removeArt ? null : widget.track.artPath,
-      bytes: _cover?.bytes,
-    );
     final actions = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -325,11 +328,13 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
           runSpacing: AppSpacing.xs,
           children: [
             OutlinedButton(
+              style: _buttonStyle,
               onPressed: _busy ? null : _pickCover,
               child: Text(_picking ? 'Reading…' : 'Change cover'),
             ),
             if (_hasCover)
               TextButton(
+                style: _buttonStyle,
                 onPressed: _busy ? null : _removeCover,
                 child: const Text('Remove cover'),
               ),
@@ -344,22 +349,19 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
       ],
     );
     return LayoutBuilder(
-      builder: (context, constraints) => constraints.maxWidth >= 360
-          ? Row(
-              children: [
-                preview,
-                const SizedBox(width: AppSpacing.l),
-                Expanded(child: actions),
-              ],
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                preview,
-                const SizedBox(height: AppSpacing.s),
-                actions,
-              ],
-            ),
+      builder: (context, constraints) => Row(
+        children: [
+          Artwork(
+            key: const ValueKey('cover-preview'),
+            label: _value('Album'),
+            size: constraints.maxWidth < 320 ? 64 : 80,
+            path: _removeArt ? null : widget.track.artPath,
+            bytes: _cover?.bytes,
+          ),
+          const SizedBox(width: AppSpacing.m),
+          Expanded(child: actions),
+        ],
+      ),
     );
   }
 
@@ -381,8 +383,14 @@ class _EditTrackDetailsDialogState extends State<_EditTrackDetailsDialog> {
     return TextFormField(
       controller: _fields[label],
       enabled: !_saving,
+      style: bodyText,
       decoration: InputDecoration(
+        isDense: true,
+        contentPadding: const EdgeInsets.all(AppSpacing.s),
         labelText: label,
+        labelStyle: const TextStyle(fontSize: 13),
+        floatingLabelStyle: const TextStyle(fontSize: 16),
+        errorMaxLines: 2,
         hintText: switch (label) {
           'Title' => 'Unknown title',
           'Artist' => 'Unknown artist',

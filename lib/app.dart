@@ -98,18 +98,31 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     player: widget.player,
     importer: _importer,
     settings: widget.settings,
-    child: ListenableBuilder(
-      listenable: widget.settings,
+    child: ValueListenableBuilder<ThemeMode>(
+      valueListenable: widget.settings.themeModeChanges,
       child: HomeShell(debounce: widget.debounce),
-      builder: (context, home) => MaterialApp(
-        title: 'Tunli',
-        debugShowCheckedModeBanner: false,
-        scaffoldMessengerKey: _messenger,
-        theme: _lightTheme,
-        darkTheme: _darkTheme,
-        themeMode: widget.settings.themeMode,
-        home: home,
-      ),
+      builder: (context, mode, home) {
+        final reduceMotion =
+            MediaQuery.maybeDisableAnimationsOf(context) ??
+            WidgetsBinding
+                .instance
+                .platformDispatcher
+                .accessibilityFeatures
+                .disableAnimations;
+        return MaterialApp(
+          title: 'Tunli',
+          debugShowCheckedModeBanner: false,
+          scaffoldMessengerKey: _messenger,
+          theme: _lightTheme,
+          darkTheme: _darkTheme,
+          themeMode: mode,
+          themeAnimationDuration: reduceMotion
+              ? Duration.zero
+              : const Duration(milliseconds: 220),
+          themeAnimationCurve: Curves.easeOut,
+          home: home,
+        );
+      },
     ),
   );
 }

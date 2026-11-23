@@ -23,7 +23,10 @@ Future<void> openFullPlayer(BuildContext context) {
       ? Duration.zero
       : const Duration(milliseconds: 250);
   return Navigator.of(context).push<void>(
-    PageRouteBuilder(
+    PageRouteBuilder<void>(
+      opaque: false,
+      barrierColor: Colors.transparent,
+      barrierDismissible: false,
       transitionDuration: duration,
       reverseTransitionDuration: duration,
       pageBuilder: (_, _, _) => const FullPlayerPage(),
@@ -64,15 +67,25 @@ class _FullPlayerPageState extends State<FullPlayerPage>
   }
 
   void _movePull(double delta) {
-    final offset = math.max(0.0, _pull.value + delta);
-    if (_pull.value != offset) _pull.value = offset;
+    final current = _pull.value;
+    var offset = current + delta;
+    if (delta > 0) {
+      const resistanceDistance = 320.0;
+      final start = resistanceDistance + current;
+      // Integrate the resistance so the pull feels consistent across pointer updates.
+      offset =
+          math.sqrt(start * start + 2 * resistanceDistance * delta) -
+          resistanceDistance;
+    }
+    offset = math.max(0.0, offset);
+    if (offset != current) _pull.value = offset;
   }
 
   void _finishPull(double velocity) {
     _pullOrigin = null;
+    final threshold = math.min(MediaQuery.sizeOf(context).height * .18, 160.0);
     final dismiss =
-        _pull.value > MediaQuery.sizeOf(context).height * .18 ||
-        (_pull.value > 0 && velocity > 700);
+        _pull.value > threshold || (_pull.value > 0 && velocity > 800);
     if (dismiss && ModalRoute.of(context)?.isCurrent == true) {
       _dismissing = true;
       Navigator.pop(context);
@@ -89,7 +102,7 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     } else {
       _pull.animateTo(
         0,
-        duration: const Duration(milliseconds: 160),
+        duration: const Duration(milliseconds: 180),
         curve: Curves.easeOutCubic,
       );
     }
@@ -99,9 +112,10 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
       return false;
     }
-    if (notification is ScrollStartNotification &&
-        notification.dragDetails != null &&
-        notification.metrics.extentBefore == 0) {
+    if (notification
+        case ScrollStartNotification(:final dragDetails?, :final metrics)
+        when dragDetails.kind != PointerDeviceKind.trackpad &&
+            metrics.extentBefore == 0) {
       _startPull(_PullOrigin.scroll);
     }
     if (_pullOrigin != _PullOrigin.scroll) return false;
@@ -110,7 +124,8 @@ class _FullPlayerPageState extends State<FullPlayerPage>
       case OverscrollNotification(:final dragDetails, :final overscroll)
           when dragDetails != null:
         _movePull(-overscroll);
-      case ScrollUpdateNotification():
+      case ScrollUpdateNotification(:final metrics)
+          when metrics.extentBefore > 0:
         // Actual scrolling wins once the content moves away from the top.
         _snapBack();
       case ScrollEndNotification(:final dragDetails):
@@ -182,8 +197,9 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     VoidCallback? onFavorite,
   ) => GestureDetector(
     behavior: HitTestBehavior.opaque,
-    onVerticalDragStart: (_) {
-      if (!_scroll.hasClients || _scroll.position.extentBefore == 0) {
+    onVerticalDragStart: (details) {
+      if (details.kind != PointerDeviceKind.trackpad &&
+          (!_scroll.hasClients || _scroll.position.extentBefore == 0)) {
         _startPull(_PullOrigin.header);
       }
     },
@@ -341,7 +357,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final compact = widget.compact;
     final topSpacing = compact ? AppSpacing.s : AppSpacing.l;
     final artworkGap = compact ? AppSpacing.m : AppSpacing.l;
-    final timeGap = compact ? AppSpacing.xs : AppSpacing.s;
+    final timeGap = compact ? 0.0 : 2.0;
     final titleGap = compact ? AppSpacing.l : AppSpacing.xl;
     final authorGap = compact ? 6.0 : AppSpacing.s;
     final playbackGap = compact ? AppSpacing.l : AppSpacing.xl;
@@ -374,6 +390,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
                   builder: (context, _) => SeekBar(
                     key: const ValueKey('full-player-progress'),
                     progress: player.progress,
+                    hitHeight: 32,
                     keyboardStep: player.duration > Duration.zero
                         ? 10000000 / player.duration.inMicroseconds
                         : .05,

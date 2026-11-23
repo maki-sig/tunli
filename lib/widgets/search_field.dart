@@ -21,6 +21,13 @@ class SearchField extends StatefulWidget {
 class _SearchFieldState extends State<SearchField> {
   final _focus = FocusNode();
 
+  void _closeSearch() {
+    _focus.unfocus();
+    if (widget.controller.text.isEmpty) return;
+    widget.controller.clear();
+    widget.onChanged('');
+  }
+
   @override
   void dispose() {
     _focus.dispose();
@@ -28,37 +35,41 @@ class _SearchFieldState extends State<SearchField> {
   }
 
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.controller,
-    builder: (context, _) => TextField(
-      focusNode: _focus,
-      controller: widget.controller,
-      onChanged: widget.onChanged,
-      textInputAction: TextInputAction.search,
-      decoration: InputDecoration(
-        constraints: const BoxConstraints.tightFor(height: controlHeight),
-        contentPadding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
-        prefixIconConstraints: const BoxConstraints.tightFor(
-          width: controlHeight,
-          height: controlHeight,
+  Widget build(BuildContext context) => Focus(
+    focusNode: _focus,
+    canRequestFocus: false,
+    includeSemantics: false,
+    child: ListenableBuilder(
+      listenable: _focus,
+      builder: (context, _) => Semantics(
+        label: widget.label,
+        child: TextField(
+          controller: widget.controller,
+          onChanged: widget.onChanged,
+          textInputAction: TextInputAction.search,
+          decoration: InputDecoration(
+            constraints: const BoxConstraints.tightFor(height: controlHeight),
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.m,
+            ),
+            prefixIconConstraints: const BoxConstraints.tightFor(
+              width: controlHeight,
+              height: controlHeight,
+            ),
+            suffixIconConstraints: const BoxConstraints.tightFor(
+              width: controlHeight,
+              height: controlHeight,
+            ),
+            prefixIcon: const Icon(Icons.search, size: 18),
+            suffixIcon: _focus.hasFocus
+                ? IconButton(
+                    tooltip: 'Close search',
+                    icon: const Icon(Icons.close, size: 18),
+                    onPressed: _closeSearch,
+                  )
+                : null,
+          ),
         ),
-        suffixIconConstraints: const BoxConstraints.tightFor(
-          width: controlHeight,
-          height: controlHeight,
-        ),
-        hintText: widget.label,
-        prefixIcon: const Icon(Icons.search, size: 18),
-        suffixIcon: widget.controller.text.isEmpty
-            ? null
-            : IconButton(
-                tooltip: 'Clear search',
-                icon: const Icon(Icons.close, size: 17),
-                onPressed: () {
-                  widget.controller.clear();
-                  widget.onChanged('');
-                  _focus.requestFocus();
-                },
-              ),
       ),
     ),
   );
