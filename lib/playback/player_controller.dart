@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
+import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/player_snapshot.dart';
@@ -9,13 +11,27 @@ import '../state/library_controller.dart';
 import 'audio_engine.dart';
 
 class PlayerController extends ChangeNotifier {
-  PlayerController(this.engine, this.library, {Random? random})
-    : _random = random ?? Random() {
+  PlayerController(
+    this.engine,
+    this.library, {
+    Random? random,
+    AudioSession? audioSession,
+  }) : _random = random ?? Random() {
     _watch(engine.positionStream, _onPosition);
     _watch(engine.durationStream, _onDuration);
     _watch(engine.playingStream, _onPlaying);
     _watch(engine.completeStream, (_) => _onComplete());
     _watch(engine.errorStream, (_) => _onError());
+    if (audioSession != null) {
+      _subscriptions.add(
+        audioSession.interruptionEventStream.listen(_onInterruption),
+      );
+      _subscriptions.add(
+        audioSession.becomingNoisyEventStream.listen((_) {
+          unawaited(pause());
+        }),
+      );
+    }
     library.onTracksRemoved = removeFromLibrary;
     library.addListener(_onLibraryChanged);
   }
@@ -38,6 +54,7 @@ class PlayerController extends ChangeNotifier {
       _sourceReady = false,
       _disposed = false;
   bool _maySkip = false, _seeking = false;
+  bool _resumeAfterInterruption = false;
   int _sourceGeneration = 0;
   List<Track> _lastQueue = const [];
   String? _error;
@@ -64,6 +81,7 @@ class PlayerController extends ChangeNotifier {
   String get queueTitle => _queueTitle;
   bool get isPlaying => _playing;
   bool get isLoading => _loading;
+  bool get isSourceReady => _sourceReady;
   bool get canSeek =>
       !_loading && _sourceReady && current != null && duration > Duration.zero;
   double get progress => duration > Duration.zero
@@ -137,21 +155,68 @@ class PlayerController extends ChangeNotifier {
     await flush();
   });
 
-  Future<void> togglePlayback() => _run(() async {
-    if (current == null) return;
+  Future<void> togglePlayback() =>
+      _run(() => _playing ? _pausePlayback() : _playPlayback());
+
+  Future<void> play() => _run(_playPlayback);
+
+  Future<void> pause() => _run(_pausePlayback);
+
+  Future<void> _playPlayback() async {
+    if (current == null || _playing) return;
+    if (_resumeAfterInterruption) {
+      _resumeAfterInterruption = false;
+      await engine.pause();
+    }
     if (!_sourceReady) {
       await _load(_index, at: position);
-    } else if (_playing) {
-      await engine.pause();
-      _playing = false;
     } else {
       _maySkip = true;
       await engine.play();
       _playing = true;
+      _publish();
     }
+    await flush();
+  }
+
+  Future<void> _pausePlayback() async {
+    if (!_playing && !_resumeAfterInterruption) return;
+    _resumeAfterInterruption = false;
+    await engine.pause();
+    _playing = false;
+    _publish();
+    await flush();
+  }
+
+  Future<void> stop() => _run(() async {
+    _resumeAfterInterruption = false;
+    _sourceGeneration++;
+    _playing = false;
+    _sourceReady = false;
+    await _release();
     _publish();
     await flush();
   });
+
+  Future<void> pauseForInterruption() => _run(() async {
+    if (!_playing) return;
+    _resumeAfterInterruption = true;
+    await engine.pauseForInterruption();
+    _playing = false;
+    _publish();
+    await flush();
+  });
+
+  Future<void> resumeAfterInterruption({required bool shouldResume}) =>
+      _run(() async {
+        if (!_resumeAfterInterruption) return;
+        _resumeAfterInterruption = false;
+        if (shouldResume) {
+          await _playPlayback();
+        } else {
+          await engine.pause();
+        }
+      });
 
   Future<void> seek(Duration value) => _run(() async {
     if (!_sourceReady || current == null) return;
@@ -209,6 +274,7 @@ class PlayerController extends ChangeNotifier {
     } finally {
       _seeking = false;
     }
+    if (!_loading) _publish();
   }
 
   Future<void> next() => _run(() async {
@@ -254,8 +320,13 @@ class PlayerController extends ChangeNotifier {
     }
   }
 
-  Future<void> toggleShuffle() => _run(() async {
-    _shuffle = !_shuffle;
+  Future<void> toggleShuffle() => _run(() => _setShuffle(!_shuffle));
+
+  Future<void> setShuffle(bool enabled) => _run(() => _setShuffle(enabled));
+
+  Future<void> _setShuffle(bool enabled) async {
+    if (_shuffle == enabled) return;
+    _shuffle = enabled;
     if (_shuffle) {
       _shuffleQueue();
     } else {
@@ -265,7 +336,7 @@ class PlayerController extends ChangeNotifier {
     }
     _publish();
     await flush();
-  });
+  }
 
   void _shuffleQueue() {
     final entry = _entry;
@@ -275,11 +346,20 @@ class PlayerController extends ChangeNotifier {
     _index = entry == null ? -1 : 0;
   }
 
-  Future<void> cycleRepeat() => _run(() async {
-    _repeat = RepeatMode.values[(_repeat.index + 1) % RepeatMode.values.length];
+  Future<void> cycleRepeat() => _run(
+    () => _setRepeat(
+      RepeatMode.values[(_repeat.index + 1) % RepeatMode.values.length],
+    ),
+  );
+
+  Future<void> setRepeat(RepeatMode mode) => _run(() => _setRepeat(mode));
+
+  Future<void> _setRepeat(RepeatMode mode) async {
+    if (_repeat == mode) return;
+    _repeat = mode;
     _publish();
     await flush();
-  });
+  }
 
   Future<void> addToQueue(Track track) => _insert(track, next: false);
   Future<void> playNext(Track track) => _insert(track, next: true);
@@ -351,6 +431,7 @@ class PlayerController extends ChangeNotifier {
   });
 
   Future<void> _clearCurrent() async {
+    _resumeAfterInterruption = false;
     _sourceGeneration++;
     _index = -1;
     _sourceReady = false;
@@ -367,6 +448,7 @@ class PlayerController extends ChangeNotifier {
     Duration at = Duration.zero,
     bool allowErrorSkip = true,
   }) async {
+    _resumeAfterInterruption = false;
     _sourceGeneration++;
     _index = index;
     final track = current;
@@ -446,6 +528,21 @@ class PlayerController extends ChangeNotifier {
     if (!value) unawaited(flush());
   }
 
+  void _onInterruption(AudioInterruptionEvent event) {
+    if (!event.begin) {
+      unawaited(
+        resumeAfterInterruption(
+          shouldResume: event.type != AudioInterruptionType.unknown,
+        ),
+      );
+    } else if (Platform.isIOS || event.type != AudioInterruptionType.unknown) {
+      // iOS reports whether to resume only when the interruption ends.
+      unawaited(pauseForInterruption());
+    } else {
+      unawaited(pause());
+    }
+  }
+
   void _onComplete() {
     if (!_sourceReady || _loading) return;
     final generation = _sourceGeneration;
@@ -506,6 +603,7 @@ class PlayerController extends ChangeNotifier {
       try {
         await command();
       } catch (_) {
+        _resumeAfterInterruption = false;
         _sourceReady = false;
         _loading = false;
         _playing = false;
@@ -541,14 +639,6 @@ class PlayerController extends ChangeNotifier {
     });
     return _writes;
   }
-
-  Future<void> pauseForBackground() => _run(() async {
-    if (!_playing || !_sourceReady) return;
-    await engine.pause();
-    _playing = false;
-    _publish();
-    await flush();
-  });
 
   Future<void> onInactive() => flush();
 

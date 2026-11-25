@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -65,18 +64,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    switch (state) {
-      case AppLifecycleState.resumed:
-        return;
-      case AppLifecycleState.paused:
-        if (Platform.isAndroid || Platform.isIOS) {
-          unawaited(widget.player.pauseForBackground());
-        }
-      case AppLifecycleState.inactive:
-      case AppLifecycleState.hidden:
-      case AppLifecycleState.detached:
-        break;
-    }
+    if (state == AppLifecycleState.resumed) return;
     unawaited(widget.library.flush());
     unawaited(widget.player.onInactive());
   }

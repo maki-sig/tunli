@@ -811,7 +811,7 @@ void main() {
             body: TextButton(
               onPressed: () => openEditTrackDetails(
                 context,
-                a,
+                a.copyWith(artPath: 'art/original.png'),
                 onSave: (edit) async {
                   if (++attempts == 1) await firstWrite.future;
                   saved = edit;
@@ -832,6 +832,8 @@ void main() {
     final saving = find.widgetWithText(FilledButton, 'Saving…');
     expect(tester.widget<FilledButton>(saving).onPressed, isNull);
     expect(tester.getRect(saving).top, lessThan(80));
+    final remove = find.byKey(const ValueKey('remove-cover-button'));
+    expect(tester.widget<IconButton>(remove).onPressed, isNull);
     expect(tester.widget<TextField>(_metadataField('Title')).enabled, isFalse);
     await tester.binding.handlePopRoute();
     await tester.pump();
@@ -847,6 +849,7 @@ void main() {
       'Retained draft',
     );
     expect(saved, isNull);
+    expect(tester.widget<IconButton>(remove).onPressed, isNotNull);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(find.text('Edit'), findsNothing);
@@ -968,7 +971,9 @@ void main() {
         tester.platformDispatcher.clearTextScaleFactorTestValue();
       });
       final track = a.copyWith(artPath: 'art/original.png');
-      await _pumpApp(tester, [track]);
+      final settings = _MemorySettingsStore()
+        ..mode = width == 680 ? ThemeMode.light : ThemeMode.dark;
+      await _pumpApp(tester, [track], settingsStore: settings);
       await _selectTrackAction(tester, track.title, 'Edit');
 
       final page = find.byType(EditTrackDetailsPage);
@@ -987,25 +992,58 @@ void main() {
         matching: find.byType(Divider),
       );
       expect(dividers, findsNothing);
-      expect(preview.width, width == 320 ? 112 : 160);
+      expect(preview.width, width == 320 ? 136 : 184);
       expect(preview.height, preview.width);
       expect(preview.center.dx, closeTo(tester.getCenter(form).dx, .5));
       final change = find.widgetWithText(OutlinedButton, 'Change cover');
-      final remove = find.widgetWithText(TextButton, 'Remove cover');
+      final remove = find.byKey(const ValueKey('remove-cover-button'));
+      expect(find.byTooltip('Remove cover'), findsOneWidget);
+      expect(find.text('Remove cover'), findsNothing);
       final changeBounds = tester.getRect(change);
       final removeBounds = tester.getRect(remove);
       expect(changeBounds.top - preview.bottom, moreOrLessEquals(AppSpacing.m));
-      expect(changeBounds.center.dy, closeTo(removeBounds.center.dy, .5));
+      expect(changeBounds.width, lessThanOrEqualTo(176));
+      expect(removeBounds.left - changeBounds.right, AppSpacing.s);
+      expect(removeBounds.center.dy, closeTo(changeBounds.center.dy, .5));
+      final actionRow = changeBounds.expandToInclude(removeBounds);
+      expect(actionRow.width, lessThanOrEqualTo(232));
+      expect(actionRow.center.dx, closeTo(preview.center.dx, .5));
+      expect(removeBounds.width, greaterThanOrEqualTo(44));
+      Finder coverButtonInk(Finder button) =>
+          find.descendant(of: button, matching: find.byType(InkWell));
+      final removeInkFinder = coverButtonInk(remove);
+      final changeInkFinder = coverButtonInk(change);
       expect(
-        removeBounds.left - changeBounds.right,
-        moreOrLessEquals(AppSpacing.s),
+        tester.getSize(removeInkFinder).height,
+        tester.getSize(changeInkFinder).height,
       );
-      expect(changeBounds.width, moreOrLessEquals(removeBounds.width));
+      final removeInk = tester.widget<InkWell>(removeInkFinder);
+      final changeInk = tester.widget<InkWell>(changeInkFinder);
+      final removeBorder = removeInk.customBorder! as OutlinedBorder;
+      expect(removeBorder, changeInk.customBorder);
+      expect(removeBorder.side.style, BorderStyle.solid);
+      for (final state in [
+        WidgetState.hovered,
+        WidgetState.focused,
+        WidgetState.pressed,
+      ]) {
+        final changeOverlay = changeInk.overlayColor!.resolve({state});
+        expect(changeOverlay, isNotNull);
+        expect(removeInk.overlayColor!.resolve({state}), changeOverlay);
+      }
+      final removeIcon = find.descendant(
+        of: remove,
+        matching: find.byIcon(Icons.close_rounded),
+      );
+      final iconContext = tester.element(removeIcon);
+      final iconLuminance = IconTheme.of(iconContext).color!.computeLuminance();
+      final backgroundLuminance = Theme.of(iconContext).scaffoldBackgroundColor
+          .computeLuminance();
       expect(
-        (changeBounds.left + removeBounds.right) / 2,
-        closeTo(preview.center.dx, .5),
+        (math.max(iconLuminance, backgroundLuminance) + .05) /
+            (math.min(iconLuminance, backgroundLuminance) + .05),
+        greaterThanOrEqualTo(3),
       );
-      expect(removeBounds.right - changeBounds.left, lessThanOrEqualTo(360));
       for (final action in [change, remove]) {
         expect(action.hitTestable(), findsOneWidget);
         expect(tester.getSize(action).height, greaterThanOrEqualTo(44));
@@ -1146,7 +1184,8 @@ void main() {
       matching: find.byType(Form),
     );
     final change = find.widgetWithText(OutlinedButton, 'Change cover');
-    expect(find.text('Remove cover'), findsNothing);
+    expect(find.byTooltip('Remove cover'), findsNothing);
+    expect(change.hitTestable(), findsOneWidget);
     expect(tester.getCenter(change).dx, closeTo(tester.getCenter(form).dx, .5));
     expect(tester.getSize(change).width, 176);
   });
@@ -1159,17 +1198,19 @@ void main() {
     await tester.tap(find.text(track.title));
     await tester.pumpAndSettle();
     final preview = find.byKey(const ValueKey('cover-preview'));
+    final remove = find.byTooltip('Remove cover');
     Future<void> markForRemoval() async {
       await _selectTrackAction(tester, track.title, 'Edit');
       expect(tester.widget<Artwork>(preview).path, track.artPath);
       final center = tester.getCenter(preview).dx;
-      await tester.tap(find.text('Remove cover'));
+      await tester.tap(remove);
       await tester.pumpAndSettle();
       expect(tester.widget<Artwork>(preview).path, isNull);
-      expect(find.text('Remove cover'), findsNothing);
+      expect(remove, findsNothing);
       final change = find.widgetWithText(OutlinedButton, 'Change cover');
       expect(tester.getCenter(preview).dx, center);
       expect(tester.getCenter(change).dx, center);
+      expect(tester.getSize(change).width, 176);
     }
 
     await markForRemoval();
@@ -1213,6 +1254,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(tester.widget<Artwork>(preview).bytes, fixtureCover);
+    expect(find.byTooltip('Remove cover').hitTestable(), findsOneWidget);
     expect(tester.getRect(preview), bounds);
     expect(app.library.tracks.single.artPath, isNull);
     await tester.tap(find.text('Save'));

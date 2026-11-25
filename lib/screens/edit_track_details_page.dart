@@ -51,8 +51,9 @@ class EditTrackDetailsPage extends StatefulWidget {
 class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
   static final _digits = RegExp(r'^[0-9]*$');
   static const _fieldGap = AppSpacing.m;
+  static const _buttonHeight = 40.0;
   static const _buttonStyle = ButtonStyle(
-    minimumSize: WidgetStatePropertyAll(Size(controlHeight, 40)),
+    minimumSize: WidgetStatePropertyAll(Size(controlHeight, _buttonHeight)),
     padding: WidgetStatePropertyAll(
       EdgeInsets.symmetric(horizontal: AppSpacing.s),
     ),
@@ -381,8 +382,8 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
 
   Widget _coverSection() => LayoutBuilder(
     builder: (context, constraints) {
-      final previewSize = (constraints.maxWidth * .28)
-          .clamp(112.0, 160.0)
+      final previewSize = (constraints.maxWidth * .36)
+          .clamp(136.0, 184.0)
           .toDouble();
       final hasCover = _hasCover;
       return Column(
@@ -396,7 +397,7 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
           ),
           const SizedBox(height: AppSpacing.m),
           ConstrainedBox(
-            constraints: BoxConstraints(maxWidth: hasCover ? 360 : 176),
+            constraints: BoxConstraints(maxWidth: hasCover ? 232 : 176),
             child: Row(
               children: [
                 Expanded(
@@ -411,15 +412,18 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
                 ),
                 if (hasCover) ...[
                   const SizedBox(width: AppSpacing.s),
-                  Expanded(
-                    child: TextButton(
-                      style: _buttonStyle,
-                      onPressed: _busy ? null : _removeCover,
-                      child: const Text(
-                        'Remove cover',
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
+                  IconButton(
+                    key: const ValueKey('remove-cover-button'),
+                    tooltip: 'Remove cover',
+                    onPressed: _busy ? null : _removeCover,
+                    icon: const Icon(Icons.close_rounded),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(controlHeight, _buttonHeight),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      side: BorderSide(color: context.palette.lineStrong),
+                      foregroundColor: context.palette.text,
+                    ).copyWith(overlayColor: context.palette.inkOverlay),
                   ),
                 ],
               ],
