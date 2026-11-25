@@ -35,6 +35,24 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   Timer? _timer;
   String _query = '';
   TrackSort? _sort;
+  (TrackGroup, String, TrackSort)? _cachedQuery;
+  List<Track> _cachedTracks = const [];
+
+  List<Track> _tracksFor(TrackGroup group) {
+    final sort =
+        _sort ??
+        (group.kind == GroupKind.album ? TrackSort.album : TrackSort.title);
+    final key = (group, _query, sort);
+    if (_cachedQuery != key) {
+      _cachedTracks = queryTracks(
+        group.tracks,
+        _query,
+        TrackFilter(sort: sort),
+      );
+      _cachedQuery = key;
+    }
+    return _cachedTracks;
+  }
 
   void _searchChanged(String value) {
     _timer?.cancel();
@@ -56,15 +74,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   Widget build(BuildContext context) {
     final group = widget.group;
     final player = AppScope.of(context).player;
-    final tracks = queryTracks(
-      group.tracks,
-      _query,
-      TrackFilter(
-        sort:
-            _sort ??
-            (group.kind == GroupKind.album ? TrackSort.album : TrackSort.title),
-      ),
-    );
+    final tracks = _tracksFor(group);
     void play(Track track, {bool? shuffle}) => unawaited(
       player.playTrack(
         track,

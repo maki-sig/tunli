@@ -35,6 +35,34 @@ void main() {
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
   test(
+    'relative skips serialize, clamp, and save the final position',
+    () async {
+      expect(player.canSeek, isFalse);
+      await player.skipForward();
+      expect(engine.seekCalls, isEmpty);
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      expect(player.canSeek, isTrue);
+
+      await Future.wait([
+        player.skipForward(),
+        player.skipForward(),
+        player.skipBackward(),
+      ]);
+      expect(engine.seekCalls.map((time) => time.inSeconds), [10, 20, 10]);
+      await player.skipBackward(const Duration(seconds: 30));
+      expect(player.position, Duration.zero);
+      await player.skipForward(const Duration(minutes: 5));
+      expect(player.position, a.duration);
+      expect(store.snapshot?.position, a.duration);
+
+      await Future.wait([player.next(), player.skipBackward()]);
+      expect(player.current, b);
+      expect(player.position, Duration.zero);
+      expect(engine.seekCalls.last, a.duration);
+    },
+  );
+
+  test(
     'uses only the source queue and respects manual navigation boundaries',
     () async {
       await player.playTrack(b, sourceQueue: [c, b], queueTitle: 'Genre: Jazz');

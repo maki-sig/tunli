@@ -11,6 +11,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     required this.muted,
     required this.line,
     required this.lineStrong,
+    required this.progressTrack,
+    required this.selection,
     required this.focus,
     required this.playing,
     required this.paused,
@@ -26,6 +28,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color muted;
   final Color line;
   final Color lineStrong;
+  final Color progressTrack;
+  final Color selection;
   final Color focus;
   final Color playing;
   final Color paused;
@@ -41,6 +45,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     muted: Color(0xffa0a0a6),
     line: Color(0x14ffffff),
     lineStrong: Color(0x24ffffff),
+    progressTrack: Color(0x5cffffff),
+    selection: Color(0x24ffffff),
     focus: Color(0x2affffff),
     playing: Color(0x0fffffff),
     paused: Color(0x08ffffff),
@@ -57,6 +63,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     muted: Color(0xff55555d),
     line: Color(0x24000000),
     lineStrong: Color(0x38000000),
+    progressTrack: Color(0x73000000),
+    selection: Color(0x24000000),
     focus: Color(0x39000000),
     playing: Color(0x12000000),
     paused: Color(0x08000000),
@@ -93,6 +101,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     Color? muted,
     Color? line,
     Color? lineStrong,
+    Color? progressTrack,
+    Color? selection,
     Color? focus,
     Color? playing,
     Color? paused,
@@ -107,6 +117,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
     muted: muted ?? this.muted,
     line: line ?? this.line,
     lineStrong: lineStrong ?? this.lineStrong,
+    progressTrack: progressTrack ?? this.progressTrack,
+    selection: selection ?? this.selection,
     focus: focus ?? this.focus,
     playing: playing ?? this.playing,
     paused: paused ?? this.paused,
@@ -126,6 +138,8 @@ class AppPalette extends ThemeExtension<AppPalette> {
       muted: Color.lerp(muted, other.muted, t)!,
       line: Color.lerp(line, other.line, t)!,
       lineStrong: Color.lerp(lineStrong, other.lineStrong, t)!,
+      progressTrack: Color.lerp(progressTrack, other.progressTrack, t)!,
+      selection: Color.lerp(selection, other.selection, t)!,
       focus: Color.lerp(focus, other.focus, t)!,
       playing: Color.lerp(playing, other.playing, t)!,
       paused: Color.lerp(paused, other.paused, t)!,
@@ -186,8 +200,6 @@ const labelText = TextStyle(
   letterSpacing: 0,
 );
 const dialogTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
-// InputDecorator scales the floating label to 75%, yielding a 12 px label.
-const _floatingLabelText = TextStyle(fontSize: 16);
 const controlHeight = 44.0;
 
 AnimationStyle modalAnimation(BuildContext context) =>
@@ -343,9 +355,22 @@ ThemeData _buildTheme(Brightness brightness, AppPalette palette) {
       focusedBorder: border.copyWith(
         borderSide: BorderSide(color: palette.muted),
       ),
-      labelStyle: bodyText,
-      floatingLabelStyle: _floatingLabelText,
+      labelStyle: bodyText.copyWith(color: palette.muted),
+      floatingLabelStyle: WidgetStateTextStyle.resolveWith((states) {
+        final focused = states.contains(WidgetState.focused);
+        final hasError = states.contains(WidgetState.error);
+        // InputDecorator renders floating labels at 75% of this size.
+        return TextStyle(
+          fontSize: 14.5,
+          fontWeight: focused ? FontWeight.w500 : FontWeight.w400,
+          letterSpacing: .2,
+          color: hasError
+              ? palette.error
+              : (focused ? palette.text : palette.muted),
+        );
+      }),
       hintStyle: bodyText.copyWith(color: palette.muted),
+      errorStyle: metaStyle.copyWith(color: palette.error),
     ),
     dropdownMenuTheme: DropdownMenuThemeData(textStyle: bodyStyle),
     listTileTheme: ListTileThemeData(

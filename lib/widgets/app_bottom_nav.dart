@@ -42,12 +42,30 @@ class AppBottomNav extends StatelessWidget {
                           onTap: () => onSelect(i),
                           child: SizedBox(
                             height: 48,
-                            child: Icon(
-                              _destinations[i].$1,
-                              size: 22,
-                              color: i == index
-                                  ? context.palette.primary
-                                  : context.palette.muted,
+                            child: Center(
+                              child: AnimatedContainer(
+                                key: ValueKey('nav-indicator-$i'),
+                                duration:
+                                    MediaQuery.disableAnimationsOf(context)
+                                    ? Duration.zero
+                                    : const Duration(milliseconds: 140),
+                                curve: Curves.easeOut,
+                                width: 48,
+                                height: 30,
+                                decoration: BoxDecoration(
+                                  color: i == index
+                                      ? context.palette.selection
+                                      : Colors.transparent,
+                                  borderRadius: AppRadius.standard,
+                                ),
+                                child: Icon(
+                                  _destinations[i].$1,
+                                  size: 22,
+                                  color: i == index
+                                      ? context.palette.primary
+                                      : context.palette.muted,
+                                ),
+                              ),
                             ),
                           ),
                         ),

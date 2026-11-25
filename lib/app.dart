@@ -118,8 +118,8 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
           themeMode: mode,
           themeAnimationDuration: reduceMotion
               ? Duration.zero
-              : const Duration(milliseconds: 220),
-          themeAnimationCurve: Curves.easeOut,
+              : const Duration(milliseconds: 200),
+          themeAnimationCurve: Curves.fastOutSlowIn,
           home: home,
         );
       },

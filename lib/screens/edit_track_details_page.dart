@@ -1,0 +1,527 @@
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../core/artwork_format.dart';
+import '../core/constants.dart';
+import '../core/theme.dart';
+import '../models/track.dart';
+import '../widgets/artwork.dart';
+
+typedef TrackDetailsEdit = ({
+  String title,
+  String artist,
+  String album,
+  String genre,
+  int? year,
+  int? trackNumber,
+  Uint8List? newArtBytes,
+  String? newArtExtension,
+  bool removeArt,
+});
+
+Future<void> openEditTrackDetails(
+  BuildContext context,
+  Track track, {
+  required Future<void> Function(TrackDetailsEdit) onSave,
+}) => Navigator.of(context).push<void>(
+  MaterialPageRoute<void>(
+    fullscreenDialog: true,
+    builder: (_) => EditTrackDetailsPage(track: track, onSave: onSave),
+  ),
+);
+
+class EditTrackDetailsPage extends StatefulWidget {
+  const EditTrackDetailsPage({
+    super.key,
+    required this.track,
+    required this.onSave,
+  });
+
+  final Track track;
+  final Future<void> Function(TrackDetailsEdit) onSave;
+
+  @override
+  State<EditTrackDetailsPage> createState() => _EditTrackDetailsPageState();
+}
+
+class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
+  static final _digits = RegExp(r'^[0-9]*$');
+  static const _fieldGap = AppSpacing.m;
+  static const _buttonStyle = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(controlHeight, 40)),
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: AppSpacing.s),
+    ),
+    tapTargetSize: MaterialTapTargetSize.padded,
+  );
+  final _form = GlobalKey<FormState>();
+  final _rejectedNumberFields = <String>{};
+  late final _fields = {
+    'Title': TextEditingController(text: widget.track.title),
+    'Artist': TextEditingController(text: widget.track.artist),
+    'Album': TextEditingController(text: widget.track.album),
+    'Genre': TextEditingController(text: widget.track.genre),
+    'Year': TextEditingController(text: widget.track.year?.toString()),
+    'Track number': TextEditingController(
+      text: widget.track.trackNumber?.toString(),
+    ),
+  };
+  late final _fieldKeys = {
+    for (final label in _fields.keys)
+      label: GlobalKey<FormFieldState<String>>(),
+  };
+  bool _saving = false;
+  bool _saveFailed = false;
+  bool _picking = false;
+  bool _removeArt = false;
+  String? _coverError;
+  ({Uint8List bytes, String extension})? _cover;
+
+  bool get _busy => _saving || _picking;
+  bool get _hasCover =>
+      _cover != null || (!_removeArt && widget.track.artPath != null);
+
+  String _value(String label) => _fields[label]!.text.trim();
+
+  int? _parseNumber(String text) =>
+      _digits.hasMatch(text) ? int.tryParse(text, radix: 10) : null;
+
+  String? _validateYear(String? input) {
+    final text = input?.trim() ?? '';
+    if (text.isEmpty) return null;
+    final year = _parseNumber(text);
+    return year != null && year <= 9999 ? null : 'Enter a year from 0 to 9999.';
+  }
+
+  String? _validateTrackNumber(String? input) {
+    final text = input?.trim() ?? '';
+    if (text.isEmpty) return null;
+    final number = _parseNumber(text);
+    return number != null && number > 0
+        ? null
+        : 'Enter a positive track number.';
+  }
+
+  Future<void> _save() async {
+    if (_busy) return;
+    final invalid = _form.currentState!.validateGranularly();
+    if (invalid.isNotEmpty) {
+      final field = invalid.first;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (field.mounted) Scrollable.ensureVisible(field.context);
+      });
+      return;
+    }
+
+    final edit = (
+      title: _value('Title'),
+      artist: _value('Artist'),
+      album: _value('Album'),
+      genre: _value('Genre'),
+      year: _parseNumber(_value('Year')),
+      trackNumber: _parseNumber(_value('Track number')),
+      newArtBytes: _cover?.bytes,
+      newArtExtension: _cover?.extension,
+      removeArt: _removeArt,
+    );
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _saving = true;
+      _saveFailed = false;
+    });
+    try {
+      await widget.onSave(edit);
+      if (mounted) Navigator.pop(context);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _saving = false;
+        _saveFailed = true;
+      });
+    }
+  }
+
+  Future<void> _pickCover() async {
+    setState(() {
+      _picking = true;
+      _coverError = null;
+    });
+    try {
+      final file = await FilePicker.pickFile(
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png'],
+      );
+      if (file == null || !mounted) return;
+      final bytes = BytesBuilder(copy: false);
+      if ((file.lengthSync() ?? 0) > artworkLimit) {
+        throw const FormatException('Choose a cover up to 5 MB.');
+      }
+      await for (final chunk in file.readAsByteStream()) {
+        if (!mounted) return;
+        if (bytes.length + chunk.length > artworkLimit) {
+          throw const FormatException('Choose a cover up to 5 MB.');
+        }
+        bytes.add(chunk);
+      }
+      final data = bytes.takeBytes();
+      final extension = artworkExtension(data);
+      if (extension == null) {
+        throw const FormatException('Choose a valid JPG or PNG.');
+      }
+      final codec = await ui.instantiateImageCodec(
+        data,
+        targetWidth: 96,
+        targetHeight: 96,
+        allowUpscaling: false,
+      );
+      try {
+        (await codec.getNextFrame()).image.dispose();
+      } finally {
+        codec.dispose();
+      }
+      if (!mounted) return;
+      setState(() {
+        _cover = (bytes: data, extension: extension);
+        _removeArt = false;
+      });
+    } on FormatException catch (error) {
+      if (mounted) setState(() => _coverError = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _coverError = 'This cover could not be opened.');
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  void _removeCover() => setState(() {
+    _cover = null;
+    _removeArt = true;
+    _coverError = null;
+  });
+
+  void _clearField(String label) {
+    if (_rejectedNumberFields.contains(label)) {
+      setState(() => _rejectedNumberFields.remove(label));
+    }
+    _fields[label]!.clear();
+    _fieldKeys[label]!.currentState?.validate();
+  }
+
+  @override
+  void dispose() {
+    for (final controller in _fields.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_saving,
+    child: Scaffold(
+      resizeToAvoidBottomInset: true,
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 720),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _header(context),
+                if (_saveFailed)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.edge,
+                    ),
+                    child: _error(
+                      'Track details could not be saved. Try again.',
+                    ),
+                  ),
+                Expanded(child: _scrollingForm()),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _header(BuildContext context) => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.s,
+      AppSpacing.s,
+      AppSpacing.s,
+      0,
+    ),
+    child: Row(
+      children: [
+        IconButton(
+          tooltip: 'Close editor',
+          icon: const Icon(Icons.arrow_back_rounded, size: 20),
+          onPressed: _saving ? null : () => Navigator.pop(context),
+        ),
+        const SizedBox(width: AppSpacing.s),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: const Text('Edit', style: pageTitle),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.s),
+        _saveButton(),
+      ],
+    ),
+  );
+
+  Widget _saveButton() => FilledButton(
+    style: _buttonStyle,
+    onPressed: _busy ? null : _save,
+    child: _saving
+        ? const Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox.square(
+                dimension: 14,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              ),
+              SizedBox(width: AppSpacing.s),
+              Text('Saving…'),
+            ],
+          )
+        : const Text('Save'),
+  );
+
+  Widget _scrollingForm() => LayoutBuilder(
+    builder: (context, viewport) => SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: viewport.maxHeight),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.edge,
+            AppSpacing.s,
+            AppSpacing.edge,
+            AppSpacing.l,
+          ),
+          child: Center(
+            child: Form(
+              key: _form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _coverSection(),
+                  const SizedBox(height: AppSpacing.l),
+                  LayoutBuilder(builder: _formFields),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _formFields(BuildContext _, BoxConstraints constraints) {
+    final labelWidth = constraints.maxWidth < 420 ? 88.0 : 104.0;
+    final year = _fieldRow('Year', labelWidth);
+    final trackNumber = _fieldRow('Track number', labelWidth);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (final label in _fields.keys.take(4)) ...[
+          _fieldRow(label, labelWidth),
+          const SizedBox(height: _fieldGap),
+        ],
+        if (constraints.maxWidth >= 520)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: year),
+              const SizedBox(width: _fieldGap),
+              Expanded(child: trackNumber),
+            ],
+          )
+        else ...[
+          year,
+          const SizedBox(height: _fieldGap),
+          trackNumber,
+        ],
+      ],
+    );
+  }
+
+  Widget _fieldRow(String label, double labelWidth) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        width: labelWidth,
+        child: Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.m),
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              key: ValueKey('edit-label-$label'),
+              style: labelText.copyWith(color: context.palette.muted),
+              maxLines: 2,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: AppSpacing.m),
+      Expanded(child: _field(label)),
+    ],
+  );
+
+  Widget _coverSection() => LayoutBuilder(
+    builder: (context, constraints) {
+      final previewSize = (constraints.maxWidth * .28)
+          .clamp(112.0, 160.0)
+          .toDouble();
+      final hasCover = _hasCover;
+      return Column(
+        children: [
+          Artwork(
+            key: const ValueKey('cover-preview'),
+            label: _value('Album'),
+            size: previewSize,
+            path: _removeArt ? null : widget.track.artPath,
+            bytes: _cover?.bytes,
+          ),
+          const SizedBox(height: AppSpacing.m),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: hasCover ? 360 : 176),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: _buttonStyle,
+                    onPressed: _busy ? null : _pickCover,
+                    child: Text(
+                      _picking ? 'Reading…' : 'Change cover',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                if (hasCover) ...[
+                  const SizedBox(width: AppSpacing.s),
+                  Expanded(
+                    child: TextButton(
+                      style: _buttonStyle,
+                      onPressed: _busy ? null : _removeCover,
+                      child: const Text(
+                        'Remove cover',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.s),
+          Text(
+            'JPG or PNG, up to 5 MB',
+            style: context.metaText,
+            textAlign: TextAlign.center,
+          ),
+          if (_coverError case final error?) ...[
+            const SizedBox(height: AppSpacing.xs),
+            _error(error, textAlign: TextAlign.center),
+          ],
+        ],
+      );
+    },
+  );
+
+  Widget _error(String message, {TextAlign? textAlign}) => Semantics(
+    liveRegion: true,
+    child: Text(
+      message,
+      textAlign: textAlign,
+      style: context.metaText.copyWith(color: context.palette.error),
+    ),
+  );
+
+  Widget _field(String label) {
+    final controller = _fields[label]!;
+    final validator = switch (label) {
+      'Year' => _validateYear,
+      'Track number' => _validateTrackNumber,
+      _ => null,
+    };
+    final last = label == 'Track number';
+    final formatters = validator == null
+        ? null
+        : [
+            TextInputFormatter.withFunction((previous, next) {
+              if (_digits.hasMatch(next.text)) {
+                if (_rejectedNumberFields.contains(label)) {
+                  setState(() => _rejectedNumberFields.remove(label));
+                }
+                return next;
+              }
+              setState(() => _rejectedNumberFields.add(label));
+              return previous;
+            }),
+          ];
+    return Semantics(
+      label: label,
+      child: ValueListenableBuilder<TextEditingValue>(
+        key: ValueKey('edit-field-$label'),
+        valueListenable: controller,
+        builder: (context, value, _) => TextFormField(
+          key: _fieldKeys[label],
+          controller: controller,
+          enabled: !_saving,
+          style: bodyText,
+          decoration: InputDecoration(
+            isDense: true,
+            contentPadding: const EdgeInsets.all(10),
+            errorMaxLines: 2,
+            suffixIconConstraints: const BoxConstraints(
+              minWidth: 36,
+              minHeight: 36,
+            ),
+            suffixIcon: value.text.isEmpty
+                ? null
+                : TextFieldTapRegion(
+                    child: ExcludeFocus(
+                      child: IconButton(
+                        tooltip: 'Clear $label',
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 32,
+                          height: 32,
+                        ),
+                        onPressed: _saving ? null : () => _clearField(label),
+                      ),
+                    ),
+                  ),
+          ),
+          onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+          keyboardType: validator == null
+              ? TextInputType.text
+              : TextInputType.number,
+          textCapitalization: validator == null
+              ? TextCapitalization.words
+              : TextCapitalization.none,
+          inputFormatters: formatters,
+          forceErrorText: _rejectedNumberFields.contains(label)
+              ? validator!('invalid')
+              : null,
+          validator: validator,
+          textInputAction: last ? TextInputAction.done : TextInputAction.next,
+          onFieldSubmitted: last ? (_) => _save() : null,
+        ),
+      ),
+    );
+  }
+}

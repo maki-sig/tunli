@@ -4,8 +4,8 @@ import '../core/app_scope.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/track.dart';
+import '../screens/edit_track_details_page.dart';
 import 'artwork.dart';
-import 'edit_track_details_dialog.dart';
 import 'playing_indicator.dart';
 
 enum _TrackAction { play, playNext, queue, favorite, edit, remove }
@@ -36,7 +36,7 @@ class _TrackTileState extends State<TrackTile> {
       case _TrackAction.favorite:
         await scope.library.toggleFavorite(track.id);
       case _TrackAction.edit:
-        await showEditTrackDetailsDialog(
+        await openEditTrackDetails(
           context,
           track,
           onSave: (edit) => scope.library.updateTrackDetails(
@@ -176,7 +176,7 @@ class _TrackTileState extends State<TrackTile> {
                         ),
                         const PopupMenuItem(
                           value: _TrackAction.edit,
-                          child: Text('Edit details'),
+                          child: Text('Edit'),
                         ),
                         const PopupMenuItem(
                           value: _TrackAction.remove,

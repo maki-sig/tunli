@@ -6,6 +6,7 @@ import '../core/app_scope.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/track_group.dart';
+import '../state/library_controller.dart';
 import '../state/track_query.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
@@ -46,6 +47,46 @@ class _LibraryPageState extends State<LibraryPage> {
   final _tabs = {for (final kind in GroupKind.values) kind: _GroupTabState()};
   GroupKind _kind = GroupKind.artist;
   String? _selected;
+  (LibraryController, int, GroupKind, Set<String>)? _cachedGroupSource;
+  Map<String, TrackGroup> _groupsByName = const {};
+  (String, bool)? _cachedGroupOrder;
+  List<TrackGroup> _orderedGroups = const [];
+
+  void _updateGroups(LibraryController library, Set<String> genres) {
+    final key = (library, library.revision, _kind, genres);
+    if (_cachedGroupSource == key) return;
+
+    final selectedGenres = genres.map((name) => name.toLowerCase()).toSet();
+    final groups = selectedGenres.isEmpty
+        ? library.groups(_kind)
+        : groupTracks(
+            library.tracks
+                .where(
+                  (track) => selectedGenres.contains(track.genre.toLowerCase()),
+                )
+                .toList(),
+            _kind,
+          );
+    _groupsByName = {
+      for (final group in groups) group.name.toLowerCase(): group,
+    };
+    _cachedGroupSource = key;
+    _cachedGroupOrder = null;
+  }
+
+  List<TrackGroup> _groupsFor(_GroupTabState tab) {
+    final key = (tab.query, tab.descending);
+    if (_cachedGroupOrder != key) {
+      final tokens = tab.query.toLowerCase().trim().split(RegExp(r'\s+'));
+      final groups = [
+        for (final entry in _groupsByName.entries)
+          if (tokens.every(entry.key.contains)) entry.value,
+      ];
+      _orderedGroups = tab.descending ? groups.reversed.toList() : groups;
+      _cachedGroupOrder = key;
+    }
+    return _orderedGroups;
+  }
 
   void _updateSearch(_GroupTabState tab, String value) {
     tab.timer?.cancel();
@@ -73,22 +114,9 @@ class _LibraryPageState extends State<LibraryPage> {
     return ListenableBuilder(
       listenable: library,
       builder: (context, _) {
-        final genres = _tabs[_kind]!.genres
-            .map((name) => name.toLowerCase())
-            .toSet();
-        final groups = genres.isEmpty
-            ? library.groups(_kind)
-            : groupTracks(
-                library.tracks
-                    .where(
-                      (track) => genres.contains(track.genre.toLowerCase()),
-                    )
-                    .toList(),
-                _kind,
-              );
-        final group = groups
-            .where((group) => group.name.toLowerCase() == _selected)
-            .firstOrNull;
+        final tab = _tabs[_kind]!;
+        _updateGroups(library, tab.genres);
+        final group = _groupsByName[_selected];
         return PopScope(
           canPop: !widget.active || group == null,
           onPopInvokedWithResult: (didPop, _) {
@@ -97,7 +125,7 @@ class _LibraryPageState extends State<LibraryPage> {
             }
           },
           child: group == null
-              ? _buildGroups(context, groups)
+              ? _buildGroups(context, library, tab, _groupsFor(tab))
               : GroupDetailPage(
                   key: ValueKey((_kind, group.name)),
                   group: group,
@@ -109,14 +137,12 @@ class _LibraryPageState extends State<LibraryPage> {
     );
   }
 
-  Widget _buildGroups(BuildContext context, List<TrackGroup> filteredGroups) {
-    final library = AppScope.of(context).library;
-    final tab = _tabs[_kind]!;
-    final tokens = tab.query.toLowerCase().trim().split(RegExp(r'\s+'));
-    final groups = filteredGroups
-        .where((group) => tokens.every(group.name.toLowerCase().contains))
-        .toList();
-    final ordered = tab.descending ? groups.reversed.toList() : groups;
+  Widget _buildGroups(
+    BuildContext context,
+    LibraryController library,
+    _GroupTabState tab,
+    List<TrackGroup> ordered,
+  ) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact = constraints.maxHeight < 300;

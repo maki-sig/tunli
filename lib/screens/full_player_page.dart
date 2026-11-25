@@ -196,6 +196,7 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     Track? track,
     VoidCallback? onFavorite,
   ) => GestureDetector(
+    key: const ValueKey('full-player-header'),
     behavior: HitTestBehavior.opaque,
     onVerticalDragStart: (details) {
       if (details.kind != PointerDeviceKind.trackpad &&
@@ -218,31 +219,43 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     },
     child: Padding(
       padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
-      child: Row(
+      child: Stack(
+        alignment: Alignment.topCenter,
         children: [
-          IconButton(
-            onPressed: () => Navigator.pop(context),
-            tooltip: 'Close player',
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 26),
-          ),
-          Expanded(
-            child: Center(
-              child: Semantics(
-                header: true,
-                child: const Text('Now playing', style: labelText),
+          Row(
+            children: [
+              IconButton(
+                onPressed: () => Navigator.pop(context),
+                tooltip: 'Close player',
+                icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 26),
               ),
-            ),
+              const Spacer(),
+              IconButton(
+                tooltip: track?.favorite == true
+                    ? 'Remove from favorites'
+                    : 'Add to favorites',
+                onPressed: onFavorite,
+                icon: Icon(
+                  track?.favorite == true
+                      ? Icons.favorite_rounded
+                      : Icons.favorite_border_rounded,
+                  size: 20,
+                ),
+              ),
+            ],
           ),
-          IconButton(
-            tooltip: track?.favorite == true
-                ? 'Remove from favorites'
-                : 'Add to favorites',
-            onPressed: onFavorite,
-            icon: Icon(
-              track?.favorite == true
-                  ? Icons.favorite_rounded
-                  : Icons.favorite_border_rounded,
-              size: 20,
+          Positioned(
+            top: AppSpacing.xs,
+            child: SizedBox(
+              key: const ValueKey('full-player-drag-handle'),
+              width: 32,
+              height: 3,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: context.palette.lineStrong,
+                  borderRadius: AppRadius.standard,
+                ),
+              ),
             ),
           ),
         ],
@@ -257,11 +270,13 @@ class _FullPlayerPageState extends State<FullPlayerPage>
           (size.maxWidth >= 576 && size.maxHeight < 580);
       final compact = size.maxHeight < 620;
       const columnGap = AppSpacing.xl;
-      final playerPadding = sideBySide ? AppSpacing.m : AppSpacing.edge;
+      final playerPadding = sideBySide || size.maxWidth < 320
+          ? AppSpacing.m
+          : AppSpacing.edge;
       final playerWidth = sideBySide
           ? (size.maxWidth - columnGap) / 2
           : size.maxWidth;
-      final maxArtworkWidth = playerWidth - playerPadding * 2;
+      final contentWidth = playerWidth - playerPadding * 2;
       final reserve = sideBySide ? 304.0 : (compact ? 358.0 : 386.0);
       final nowPlaying = _PlayerBody(
         key: ValueKey(track.id),
@@ -269,16 +284,13 @@ class _FullPlayerPageState extends State<FullPlayerPage>
         track: track,
         onShare: widget.onShare,
         artworkSize: math.min(
-          maxArtworkWidth,
+          contentWidth,
           (size.maxHeight - reserve).clamp(112.0, 300.0),
         ),
         compact: compact,
         horizontalPadding: playerPadding,
       );
-      final queue = ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: _QueuePreview(player: player),
-      );
+      final queue = _QueuePreview(player: player, compact: compact);
       final scrollBehavior = ScrollConfiguration.of(context);
       return ScrollConfiguration(
         behavior: scrollBehavior.copyWith(
@@ -364,6 +376,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final actionsGap = compact ? AppSpacing.m : AppSpacing.l;
     final queueGap = compact ? AppSpacing.l : AppSpacing.xl;
     final speedLabel = formatPlaybackSpeed(player.speed);
+    final repeat = player.repeat;
     final art = Artwork(
       key: const ValueKey('full-player-artwork'),
       label: track.album,
@@ -391,19 +404,22 @@ class _PlayerBodyState extends State<_PlayerBody> {
                     key: const ValueKey('full-player-progress'),
                     progress: player.progress,
                     hitHeight: 32,
-                    keyboardStep: player.duration > Duration.zero
-                        ? 10000000 / player.duration.inMicroseconds
+                    trackHeight: 4,
+                    color: context.palette.primary,
+                    trackColor: context.palette.progressTrack,
+                    keyboardStep: player.canSeek
+                        ? const Duration(seconds: 10).inMicroseconds /
+                              player.duration.inMicroseconds
                         : .05,
                     onSeekStart: (value) => _preview.value = value,
                     onSeekUpdate: (value) => _preview.value = value,
                     onSeekCancel: () => _preview.value = null,
-                    onSeekEnd:
-                        player.duration <= Duration.zero || player.isLoading
-                        ? null
-                        : (value) {
+                    onSeekEnd: player.canSeek
+                        ? (value) {
                             _preview.value = null;
                             unawaited(player.seek(fromProgress(value)));
-                          },
+                          }
+                        : null,
                   ),
                 ),
                 SizedBox(height: timeGap),
@@ -432,12 +448,15 @@ class _PlayerBodyState extends State<_PlayerBody> {
             ),
           ),
           SizedBox(height: titleGap),
-          Text(
-            track.title,
-            textAlign: TextAlign.center,
-            maxLines: compact ? 1 : 2,
-            overflow: TextOverflow.ellipsis,
-            style: compact ? compactPlayerTitle : pageTitle,
+          Semantics(
+            header: true,
+            child: Text(
+              track.title,
+              textAlign: TextAlign.center,
+              maxLines: compact ? 1 : 2,
+              overflow: TextOverflow.ellipsis,
+              style: compact ? compactPlayerTitle : pageTitle,
+            ),
           ),
           SizedBox(height: authorGap),
           Text(
@@ -455,36 +474,46 @@ class _PlayerBodyState extends State<_PlayerBody> {
           SizedBox(height: actionsGap),
           ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
-            child: Row(
+            child: Wrap(
+              spacing: AppSpacing.s,
+              runSpacing: AppSpacing.s,
+              alignment: WrapAlignment.center,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(
-                  child: _PlayerAction(
-                    key: const ValueKey('full-player-share'),
-                    icon: Icons.share_outlined,
-                    label: 'Share',
-                    onPressed: (context) => widget.onShare(context, track),
-                  ),
+                _PlayerAction(
+                  key: const ValueKey('full-player-share'),
+                  icon: Icons.share_outlined,
+                  tooltip: 'Share track',
+                  onPressed: (context) => widget.onShare(context, track),
                 ),
-                const SizedBox(width: AppSpacing.s),
-                Expanded(
-                  child: _PlayerAction(
-                    key: const ValueKey('full-player-equalizer'),
-                    icon: Icons.equalizer_rounded,
-                    label: 'Equalizer',
-                    onPressed: (context) =>
-                        openEqualizerSheet(context, player.engine.equalizer),
-                  ),
+                _PlayerAction(
+                  key: const ValueKey('full-player-equalizer'),
+                  icon: Icons.equalizer_rounded,
+                  tooltip: 'Equalizer',
+                  onPressed: (context) =>
+                      openEqualizerSheet(context, player.engine.equalizer),
                 ),
-                const SizedBox(width: AppSpacing.s),
-                Expanded(
-                  child: _PlayerAction(
-                    key: const ValueKey('full-player-speed'),
-                    icon: Icons.speed_rounded,
-                    label: speedLabel,
-                    tooltip: 'Playback speed, $speedLabel',
-                    onPressed: (context) =>
-                        openPlaybackSpeedSheet(context, player),
-                  ),
+                _PlayerAction(
+                  key: const ValueKey('full-player-speed'),
+                  icon: Icons.speed_rounded,
+                  tooltip: 'Playback speed, $speedLabel',
+                  active: player.speed != 1.0,
+                  onPressed: (context) =>
+                      openPlaybackSpeedSheet(context, player),
+                ),
+                _PlayerAction(
+                  icon: Icons.shuffle_rounded,
+                  tooltip: player.shuffle ? 'Shuffle on' : 'Shuffle off',
+                  toggled: player.shuffle,
+                  onPressed: (_) => player.toggleShuffle(),
+                ),
+                _PlayerAction(
+                  icon: repeat == RepeatMode.one
+                      ? Icons.repeat_one_rounded
+                      : Icons.repeat_rounded,
+                  tooltip: 'Repeat ${repeat.name}',
+                  toggled: repeat != RepeatMode.off,
+                  onPressed: (_) => player.cycleRepeat(),
                 ),
               ],
             ),
@@ -500,46 +529,49 @@ class _PlayerAction extends StatelessWidget {
   const _PlayerAction({
     super.key,
     required this.icon,
-    required this.label,
+    required this.tooltip,
     required this.onPressed,
-    this.tooltip,
+    this.active = false,
+    this.toggled,
   });
 
   final IconData icon;
-  final String label;
-  final String? tooltip;
+  final String tooltip;
+  final bool active;
+  final bool? toggled;
   final ValueChanged<BuildContext> onPressed;
 
   @override
-  Widget build(BuildContext context) => OutlinedButton(
-    style: ButtonStyle(
-      padding: const WidgetStatePropertyAll(
-        EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-      ),
-      shape: const WidgetStatePropertyAll(AppRadius.shape),
-      foregroundColor: context.palette.mutedButtonForeground,
-    ),
-    onPressed: () => onPressed(context),
-    child: Tooltip(
-      message: tooltip ?? label,
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final highlighted = active || toggled == true;
+    return Tooltip(
+      message: tooltip,
       excludeFromSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(icon, size: 18),
-          const SizedBox(width: AppSpacing.xs),
-          Flexible(
-            child: Text(
-              label,
-              semanticsLabel: tooltip,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+      child: OutlinedButton(
+        style: ButtonStyle(
+          padding: const WidgetStatePropertyAll(EdgeInsets.zero),
+          shape: const WidgetStatePropertyAll(AppRadius.shape),
+          side: WidgetStatePropertyAll(
+            BorderSide(
+              color: highlighted ? palette.primary : palette.lineStrong,
             ),
           ),
-        ],
+          backgroundColor: WidgetStatePropertyAll(
+            highlighted ? palette.raisedAlt : Colors.transparent,
+          ),
+          foregroundColor: highlighted
+              ? WidgetStatePropertyAll(palette.primary)
+              : palette.mutedButtonForeground,
+        ),
+        onPressed: () => onPressed(context),
+        child: Semantics(
+          toggled: toggled,
+          child: Icon(icon, size: 20, semanticLabel: tooltip),
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class _PlaybackControls extends StatelessWidget {
@@ -549,23 +581,23 @@ class _PlaybackControls extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final repeat = player.repeat;
+    final canSeek = player.canSeek;
+    final secondaryStyle = IconButton.styleFrom(
+      foregroundColor: context.palette.muted,
+    );
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      mainAxisAlignment: MainAxisAlignment.spaceEvenly,
       children: [
-        _ModeButton(
-          icon: Icons.shuffle_rounded,
-          active: player.shuffle,
-          onPressed: player.toggleShuffle,
-          label: player.shuffle ? 'Shuffle on' : 'Shuffle off',
+        IconButton(
+          tooltip: 'Back 10 seconds',
+          icon: const Icon(Icons.replay_10_rounded, size: 22),
+          style: secondaryStyle,
+          onPressed: canSeek ? player.skipBackward : null,
         ),
         IconButton(
           tooltip: 'Previous track',
-          icon: Icon(
-            Icons.skip_previous_rounded,
-            size: 26,
-            color: context.palette.muted,
-          ),
+          icon: const Icon(Icons.skip_previous_rounded, size: 26),
+          style: secondaryStyle,
           onPressed: player.previous,
         ),
         IconButton.filled(
@@ -594,111 +626,75 @@ class _PlaybackControls extends StatelessWidget {
         ),
         IconButton(
           tooltip: 'Next track',
-          icon: Icon(
-            Icons.skip_next_rounded,
-            size: 26,
-            color: context.palette.muted,
-          ),
+          icon: const Icon(Icons.skip_next_rounded, size: 26),
+          style: secondaryStyle,
           onPressed: player.next,
         ),
-        _ModeButton(
-          icon: repeat == RepeatMode.one
-              ? Icons.repeat_one_rounded
-              : Icons.repeat_rounded,
-          active: repeat != RepeatMode.off,
-          onPressed: player.cycleRepeat,
-          label: 'Repeat ${repeat.name}',
+        IconButton(
+          tooltip: 'Forward 10 seconds',
+          icon: const Icon(Icons.forward_10_rounded, size: 22),
+          style: secondaryStyle,
+          onPressed: canSeek ? player.skipForward : null,
         ),
       ],
     );
   }
 }
 
-class _ModeButton extends StatelessWidget {
-  const _ModeButton({
-    required this.icon,
-    required this.active,
-    required this.onPressed,
-    required this.label,
-  });
-
-  final IconData icon;
-  final bool active;
-  final VoidCallback onPressed;
-  final String label;
-
-  @override
-  Widget build(BuildContext context) => Semantics(
-    toggled: active,
-    child: IconButton(
-      tooltip: label,
-      onPressed: onPressed,
-      icon: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Icon(
-            icon,
-            color: active ? context.palette.primary : context.palette.muted,
-            size: 20,
-          ),
-          if (active)
-            Positioned(
-              bottom: -6,
-              left: 8,
-              child: SizedBox.square(
-                dimension: 4,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: context.palette.primary,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            ),
-        ],
-      ),
-    ),
-  );
-}
-
 class _QueuePreview extends StatelessWidget {
-  const _QueuePreview({required this.player});
+  const _QueuePreview({required this.player, required this.compact});
 
   final PlayerController player;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
     final queue = player.queue;
     final start = player.currentIndex + 1;
-    final end = math.min(start + 5, queue.length);
+    final end = math.min(start + (compact ? 4 : 5), queue.length);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
-          child: Row(
-            children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: const Text('Up next', style: titleText),
+        const Divider(),
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 420),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.edge,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Semantics(
+                          header: true,
+                          child: const Text('Up next', style: titleText),
+                        ),
+                      ),
+                      TextButton(
+                        onPressed: () => openQueueSheet(context),
+                        child: const Text('View all'),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: () => openQueueSheet(context),
-                child: const Text('View all'),
-              ),
-            ],
+                const SizedBox(height: AppSpacing.s),
+                if (start == end)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.edge,
+                    ),
+                    child: Text('No upcoming tracks', style: context.metaText),
+                  ),
+                for (var i = start; i < end; i++)
+                  QueueRow(track: queue[i], onTap: () => player.jump(i)),
+              ],
+            ),
           ),
         ),
-        const SizedBox(height: AppSpacing.s),
-        if (start == end)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
-            child: Text('No upcoming tracks', style: context.metaText),
-          ),
-        for (var i = start; i < end; i++)
-          QueueRow(track: queue[i], onTap: () => player.jump(i)),
       ],
     );
   }

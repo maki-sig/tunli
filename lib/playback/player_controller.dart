@@ -64,6 +64,8 @@ class PlayerController extends ChangeNotifier {
   String get queueTitle => _queueTitle;
   bool get isPlaying => _playing;
   bool get isLoading => _loading;
+  bool get canSeek =>
+      !_loading && _sourceReady && current != null && duration > Duration.zero;
   double get progress => duration > Duration.zero
       ? (position.inMicroseconds / duration.inMicroseconds).clamp(0.0, 1.0)
       : 0;
@@ -153,9 +155,28 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> seek(Duration value) => _run(() async {
     if (!_sourceReady || current == null) return;
+    await _seekAndSave(value);
+  });
+
+  Future<void> skipForward([Duration amount = const Duration(seconds: 10)]) =>
+      _skip(amount);
+
+  Future<void> skipBackward([Duration amount = const Duration(seconds: 10)]) =>
+      _skip(-amount);
+
+  Future<void> _skip(Duration offset) {
+    if (!canSeek) return Future.value();
+    final generation = _sourceGeneration;
+    return _run(() async {
+      if (!canSeek || generation != _sourceGeneration) return;
+      await _seekAndSave(position + offset);
+    });
+  }
+
+  Future<void> _seekAndSave(Duration value) async {
     await _seek(value);
     await flush();
-  });
+  }
 
   Future<bool> setSpeed(double value) async {
     var applied = false;

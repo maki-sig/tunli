@@ -20,12 +20,14 @@ class LibraryController extends ChangeNotifier {
   Future<void> _pending = Future.value();
   bool _disposed = false;
   bool _dirty = false;
+  int _revision = 0;
   int _artRevision = 0;
   String? _warning;
 
   Future<void> Function(Set<String> ids)? onTracksRemoved;
 
   List<Track> get tracks => _tracks;
+  int get revision => _revision;
   Track? byId(String id) => _byId[id];
   List<TrackGroup> groups(GroupKind kind) => _groups.putIfAbsent(
     kind,
@@ -255,6 +257,7 @@ class LibraryController extends ChangeNotifier {
       ..clear()
       ..addEntries(value.map((track) => MapEntry(track.id, track)));
     _groups.clear();
+    _revision++;
     if (!_disposed) notifyListeners();
   }
 

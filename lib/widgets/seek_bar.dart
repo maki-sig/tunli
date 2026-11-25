@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -73,6 +75,10 @@ class _SeekBarState extends State<SeekBar> {
     child: LayoutBuilder(
       builder: (context, constraints) {
         final palette = context.palette;
+        final baseTrack = widget.trackColor ?? palette.lineStrong;
+        final trackColor = _focused
+            ? Color.lerp(baseTrack, palette.text, .35)!
+            : baseTrack;
         final width = constraints.maxWidth;
         double valueAt(Offset position) =>
             width > 0 ? _safe(position.dx / width) : 0;
@@ -86,9 +92,7 @@ class _SeekBarState extends State<SeekBar> {
                 painter: _SeekBarPainter(
                   progress: _progress,
                   color: widget.color ?? palette.primary,
-                  trackColor: _focused
-                      ? palette.muted
-                      : widget.trackColor ?? palette.lineStrong,
+                  trackColor: trackColor,
                 ),
               ),
             ),
@@ -156,10 +160,21 @@ class _SeekBarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(Offset.zero & size, Paint()..color = trackColor);
+    final radius = Radius.circular(size.height / 2);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(Offset.zero & size, radius),
+      Paint()..color = trackColor,
+    );
     if (progress > 0) {
-      canvas.drawRect(
-        Rect.fromLTWH(0, 0, size.width * progress, size.height),
+      final width = math.min(
+        size.width,
+        math.max(size.width * progress, size.height),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(0, 0, width, size.height),
+          radius,
+        ),
         Paint()..color = color,
       );
     }

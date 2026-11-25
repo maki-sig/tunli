@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' show SemanticsAction;
 
 import 'package:file_picker/file_picker.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/foundation.dart'
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerScrollEvent;
 import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:flutter/semantics.dart' show CustomSemanticsAction;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
@@ -20,14 +22,16 @@ import 'package:tunli/data/settings_store.dart';
 import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/models/track.dart';
 import 'package:tunli/playback/player_controller.dart';
+import 'package:tunli/screens/edit_track_details_page.dart';
 import 'package:tunli/screens/full_player_page.dart';
+import 'package:tunli/screens/group_detail_page.dart';
 import 'package:tunli/screens/library_page.dart';
 import 'package:tunli/screens/settings_page.dart';
+import 'package:tunli/screens/tracks_page.dart';
 import 'package:tunli/state/library_controller.dart';
 import 'package:tunli/state/settings_controller.dart';
 import 'package:tunli/widgets/app_bottom_nav.dart';
 import 'package:tunli/widgets/artwork.dart';
-import 'package:tunli/widgets/edit_track_details_dialog.dart';
 import 'package:tunli/widgets/queue_sheet.dart';
 import 'package:tunli/widgets/ring_progress.dart';
 import 'package:tunli/widgets/seek_bar.dart';
@@ -129,6 +133,41 @@ class _MemorySettingsStore implements SettingsStore {
   }
 }
 
+class _QueryCountingTrack extends Track {
+  _QueryCountingTrack()
+    : super(
+        id: 'counted',
+        title: 'Song 000',
+        artist: 'Profile Artist',
+        album: 'Profile Album',
+        genre: 'Jazz',
+        duration: const Duration(minutes: 1),
+        filePath: '/music/counted.wav',
+        fileSize: 1024,
+        sourceFingerprint: 'counted.wav:1024',
+        addedAt: DateTime.utc(2026),
+        labelsFromFilename: false,
+      );
+
+  int searchReads = 0;
+
+  @override
+  String get searchHaystack {
+    searchReads++;
+    return super.searchHaystack;
+  }
+}
+
+class _DelayedSourceEngine extends FakeAudioEngine {
+  final ready = Completer<void>();
+
+  @override
+  Future<void> setSource(String filePath) async {
+    await ready.future;
+    await super.setSource(filePath);
+  }
+}
+
 Future<
   ({PlayerController player, FakeAudioEngine engine, LibraryController library})
 >
@@ -139,10 +178,11 @@ _pumpApp(
   void Function(_FakeImport)? onImporter,
   SettingsStore? settingsStore,
   Key? repaintBoundaryKey,
+  FakeAudioEngine? audioEngine,
 }) async {
   final library = LibraryController(InMemoryLibraryStore(tracks: tracks));
   await library.load();
-  final engine = FakeAudioEngine();
+  final engine = audioEngine ?? FakeAudioEngine();
   final player = PlayerController(engine, library);
   final settings = SettingsController(settingsStore ?? _MemorySettingsStore());
   await settings.load();
@@ -192,6 +232,12 @@ Future<void> _openPlayer(WidgetTester tester, String title) async {
 Finder _inFullPlayer(Finder matching) =>
     find.descendant(of: find.byType(FullPlayerPage), matching: matching);
 
+Finder _playerActionWithTooltip(String message) => _inFullPlayer(
+  find.byWidgetPredicate(
+    (widget) => widget is Tooltip && widget.message == message,
+  ),
+);
+
 Future<void> _selectTrackAction(
   WidgetTester tester,
   String title,
@@ -203,7 +249,10 @@ Future<void> _selectTrackAction(
   await tester.pumpAndSettle();
 }
 
-Finder _metadataField(String label) => find.widgetWithText(TextField, label);
+Finder _metadataField(String label) => find.descendant(
+  of: find.byKey(ValueKey('edit-field-$label')),
+  matching: find.byType(TextField),
+);
 
 final _themeDropdown = find.byKey(const ValueKey('settings-theme-mode'));
 
@@ -230,9 +279,10 @@ void _expectSeparatedControls(
   double gap = 4,
 }) {
   final bounds = controls.map(tester.getRect).toList();
-  for (final rect in bounds) {
-    expect(rect.width, greaterThanOrEqualTo(44));
-    expect(rect.height, greaterThanOrEqualTo(44));
+  for (final control in controls) {
+    final size = tester.getSize(control);
+    expect(size.width, greaterThanOrEqualTo(controlHeight));
+    expect(size.height, greaterThanOrEqualTo(controlHeight));
   }
   for (var i = 1; i < bounds.length; i++) {
     expect(
@@ -243,6 +293,20 @@ void _expectSeparatedControls(
 }
 
 void main() {
+  test('full-player progress track has 3:1 contrast in both themes', () {
+    for (final palette in [AppPalette.dark, AppPalette.light]) {
+      final background = palette.background.computeLuminance();
+      final track = Color.alphaBlend(
+        palette.progressTrack,
+        palette.background,
+      ).computeLuminance();
+      final contrast =
+          (math.max(background, track) + .05) /
+          (math.min(background, track) + .05);
+      expect(contrast, greaterThanOrEqualTo(3));
+    }
+  });
+
   final a = testTrack(
     'a',
     title: 'Long Light',
@@ -286,6 +350,44 @@ void main() {
       await tester.pumpAndSettle();
       final share = find.byKey(const ValueKey('full-player-share'));
       final equalizer = find.byKey(const ValueKey('full-player-equalizer'));
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      for (final (action, tooltip) in [
+        (share, 'Share track'),
+        (equalizer, 'Equalizer'),
+        (find.byKey(const ValueKey('full-player-speed')), 'Playback speed, 1x'),
+      ]) {
+        expect(
+          find.descendant(of: action, matching: find.byType(Text)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: action,
+            matching: _playerActionWithTooltip(tooltip),
+          ),
+          findsOneWidget,
+        );
+        final button = find.descendant(
+          of: action,
+          matching: find.byType(OutlinedButton),
+        );
+        expect(
+          tester.getSemantics(button),
+          isSemantics(
+            label: tooltip,
+            isButton: true,
+            hasTapAction: true,
+            hasToggledState: false,
+          ),
+        );
+        expect(find.semantics.byLabel(tooltip), findsOne);
+        await mouse.moveTo(tester.getCenter(action));
+        await tester.pumpAndSettle();
+        expect(find.text(tooltip), findsOneWidget);
+      }
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
       expect(
         tester.getTopLeft(share).dy,
         greaterThan(tester.getBottomLeft(find.byTooltip('Pause')).dy),
@@ -313,6 +415,119 @@ void main() {
     },
   );
 
+  testWidgets('full-player skips wait for a seekable source and clamp taps', (
+    tester,
+  ) async {
+    final engine = _DelayedSourceEngine();
+    final app = await _pumpApp(tester, [a], audioEngine: engine);
+    final navigator = Navigator.of(tester.element(find.byType(AppBottomNav)));
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute(builder: (_) => const FullPlayerPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Nothing is playing'), findsOneWidget);
+
+    final load = app.player.playTrack(
+      a,
+      sourceQueue: [a],
+      queueTitle: 'Tracks',
+    );
+    await tester.pump();
+    expect(app.player.isLoading, isTrue);
+    await tester.pump();
+    final back = _inFullPlayer(find.byTooltip('Back 10 seconds'));
+    final forward = _inFullPlayer(find.byTooltip('Forward 10 seconds'));
+    final progress = find.byKey(const ValueKey('full-player-progress'));
+    IconButton button(String tooltip) => tester.widget<IconButton>(
+      _inFullPlayer(
+        find.byWidgetPredicate(
+          (widget) => widget is IconButton && widget.tooltip == tooltip,
+        ),
+      ),
+    );
+    for (final tooltip in ['Back 10 seconds', 'Forward 10 seconds']) {
+      expect(button(tooltip).onPressed, isNull);
+    }
+    expect(button('Previous track').onPressed, isNotNull);
+    expect(button('Next track').onPressed, isNotNull);
+    expect(tester.widget<SeekBar>(progress).onSeekEnd, isNull);
+
+    engine.ready.complete();
+    await load;
+    await tester.pumpAndSettle();
+    await tester.tap(forward);
+    await tester.pumpAndSettle();
+    expect(app.player.position, const Duration(seconds: 10));
+    await tester.tap(back);
+    await tester.tap(back);
+    await tester.pumpAndSettle();
+    expect(app.player.position, Duration.zero);
+    await app.player.seek(a.duration - const Duration(seconds: 5));
+    await tester.tap(forward);
+    await tester.pumpAndSettle();
+    expect(app.player.position, a.duration);
+    expect(app.player.isPlaying, isTrue);
+  });
+
+  testWidgets('full-player mode actions expose state and cycle repeat', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a, b]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+
+    void expectMode(String label, {required bool active}) {
+      final action = _playerActionWithTooltip(label);
+      final button = find.descendant(
+        of: action,
+        matching: find.byType(OutlinedButton),
+      );
+      expect(
+        tester.getSemantics(button),
+        isSemantics(
+          label: label,
+          isButton: true,
+          hasTapAction: true,
+          hasToggledState: true,
+          isToggled: active,
+        ),
+      );
+      final style = tester.widget<OutlinedButton>(button).style!;
+      final palette = tester.element(button).palette;
+      expect(
+        style.side!.resolve({})!.color,
+        active ? palette.primary : palette.lineStrong,
+      );
+      expect(
+        style.backgroundColor!.resolve({}),
+        active ? palette.raisedAlt : Colors.transparent,
+      );
+    }
+
+    expectMode('Shuffle off', active: false);
+    expectMode('Repeat off', active: false);
+    tester.semantics.performAction(
+      find.semantics.byLabel('Shuffle off'),
+      SemanticsAction.tap,
+    );
+    await tester.pumpAndSettle();
+    expect(app.player.shuffle, isTrue);
+    expectMode('Shuffle on', active: true);
+    for (final (before, after) in [
+      (RepeatMode.off, RepeatMode.all),
+      (RepeatMode.all, RepeatMode.one),
+      (RepeatMode.one, RepeatMode.off),
+    ]) {
+      await tester.tap(_playerActionWithTooltip('Repeat ${before.name}'));
+      await tester.pumpAndSettle();
+      expect(app.player.repeat, after);
+      expectMode('Repeat ${after.name}', active: after != RepeatMode.off);
+    }
+  });
+
   testWidgets('speed slider previews presets and applies without pausing', (
     tester,
   ) async {
@@ -332,9 +547,28 @@ void main() {
       await _openPlayer(tester, a.title);
 
       final speed = find.byKey(const ValueKey('full-player-speed'));
-      Finder label(String value) =>
-          find.descendant(of: speed, matching: find.text(value));
-      expect(label('1x'), findsOneWidget);
+      final speedButton = find.descendant(
+        of: speed,
+        matching: find.byType(OutlinedButton),
+      );
+      void expectSpeedAction(String value, {required bool active}) {
+        expect(
+          _playerActionWithTooltip('Playback speed, $value'),
+          findsOneWidget,
+        );
+        final style = tester.widget<OutlinedButton>(speedButton).style!;
+        final palette = tester.element(speedButton).palette;
+        expect(
+          style.side!.resolve({})!.color,
+          active ? palette.primary : palette.lineStrong,
+        );
+        expect(
+          style.backgroundColor!.resolve({}),
+          active ? palette.raisedAlt : Colors.transparent,
+        );
+      }
+
+      expectSpeedAction('1x', active: false);
       await tester.tap(speed);
       await tester.pumpAndSettle();
       expect(find.text('Playback speed'), findsOneWidget);
@@ -382,7 +616,7 @@ void main() {
         ),
         findsOne,
       );
-      expect(label('1.75x'), findsOneWidget);
+      expectSpeedAction('1.75x', active: true);
       expect(app.engine.rate, 1.75);
       expect(app.engine.sourceCalls, [a.filePath]);
       expect(app.player.isPlaying, isTrue);
@@ -402,6 +636,10 @@ void main() {
       await tester.pumpAndSettle();
       expect(sliderWidget().value, 2.0);
       expect((await app.library.store.loadPlayer())?.speed, 2.0);
+      await app.player.setSpeed(1.0);
+      await tester.tap(find.byTooltip('Close playback speed'));
+      await tester.pumpAndSettle();
+      expectSpeedAction('1x', active: false);
       expect(tester.takeException(), isNull);
     } finally {
       semantics.dispose();
@@ -431,8 +669,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.byTooltip('Back to library'), findsOneWidget);
-      await _selectTrackAction(tester, a.title, 'Edit details');
-      expect(find.text('Edit Details'), findsOneWidget);
+      await _selectTrackAction(tester, a.title, 'Edit');
+      expect(find.text('Edit'), findsOneWidget);
       expect(_metadataField('Album artist'), findsNothing);
       for (final (label, value) in [
         ('Title', ' New Dawn '),
@@ -511,7 +749,7 @@ void main() {
   );
 
   testWidgets(
-    'invalid metadata shows inline errors and cancel discards the draft',
+    'invalid metadata shows inline errors and closing Edit discards the draft',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(320, 568);
@@ -524,7 +762,7 @@ void main() {
       final app = await _pumpApp(tester, [
         a.copyWith(year: 2024, trackNumber: 7),
       ]);
-      await _selectTrackAction(tester, a.title, 'Edit details');
+      await _selectTrackAction(tester, a.title, 'Edit');
       await tester.ensureVisible(_metadataField('Title'));
       expect(
         tester.widget<TextField>(_metadataField('Title')).controller!.text,
@@ -538,11 +776,26 @@ void main() {
       expect(find.text('Enter a year from 0 to 9999.'), findsOneWidget);
       expect(find.text('Enter a positive track number.'), findsOneWidget);
       expect(app.library.tracks.single.title, a.title);
-      await tester.tap(find.text('Cancel'));
+      final clearNumber = find.byTooltip('Clear Track number');
+      await tester.ensureVisible(clearNumber);
+      await tester.tap(clearNumber);
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a positive track number.'), findsNothing);
+      expect(find.text('Enter a year from 0 to 9999.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Clear Year'));
+      await tester.pumpAndSettle();
+      expect(find.text('Enter a year from 0 to 9999.'), findsNothing);
+      expect(find.text('Cancel'), findsNothing);
+      await tester.tap(find.byTooltip('Close editor'));
       await tester.pumpAndSettle();
       expect(find.text(a.title), findsOneWidget);
       expect(app.library.tracks.single.year, 2024);
       expect(app.library.tracks.single.trackNumber, 7);
+      await _selectTrackAction(tester, a.title, 'Edit');
+      expect(
+        tester.widget<TextField>(_metadataField('Title')).controller!.text,
+        a.title,
+      );
       expect(tester.takeException(), isNull);
     },
   );
@@ -550,16 +803,17 @@ void main() {
   testWidgets('the editor keeps the draft when saving fails', (tester) async {
     var attempts = 0;
     TrackDetailsEdit? saved;
+    final firstWrite = Completer<void>();
     await tester.pumpWidget(
       MaterialApp(
         home: Builder(
           builder: (context) => Scaffold(
             body: TextButton(
-              onPressed: () => showEditTrackDetailsDialog(
+              onPressed: () => openEditTrackDetails(
                 context,
                 a,
                 onSave: (edit) async {
-                  if (++attempts == 1) throw StateError('Test save failure');
+                  if (++attempts == 1) await firstWrite.future;
                   saved = edit;
                 },
               ),
@@ -573,6 +827,16 @@ void main() {
     await tester.pumpAndSettle();
     await _enterMetadata(tester, 'Title', 'Retained draft');
     await tester.tap(find.text('Save'));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    final saving = find.widgetWithText(FilledButton, 'Saving…');
+    expect(tester.widget<FilledButton>(saving).onPressed, isNull);
+    expect(tester.getRect(saving).top, lessThan(80));
+    expect(tester.widget<TextField>(_metadataField('Title')).enabled, isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(EditTrackDetailsPage), findsOneWidget);
+    firstWrite.completeError(StateError('Test save failure'));
     await tester.pumpAndSettle();
     expect(
       find.text('Track details could not be saved. Try again.'),
@@ -585,88 +849,307 @@ void main() {
     expect(saved, isNull);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
-    expect(find.text('Edit Details'), findsNothing);
+    expect(find.text('Edit'), findsNothing);
     expect(saved?.title, 'Retained draft');
   });
 
-  for (final width in [320.0, 680.0]) {
-    testWidgets(
-      'edit details keeps cover actions beside the preview at $width px',
-      (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(width, 568);
-        tester.platformDispatcher.textScaleFactorTestValue = 1.3;
-        addTearDown(() {
-          tester.view.resetPhysicalSize();
-          tester.view.resetDevicePixelRatio();
-          tester.platformDispatcher.clearTextScaleFactorTestValue();
-        });
-        final track = a.copyWith(artPath: 'art/original.png');
-        await _pumpApp(tester, [track]);
-        await _selectTrackAction(tester, track.title, 'Edit details');
+  testWidgets('Edit clears fields and dismisses the keyboard outside inputs', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetViewInsets);
+    final track = a.copyWith(year: 2024);
+    final app = await _pumpApp(tester, [track]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _selectTrackAction(tester, a.title, 'Edit');
+    expect(find.byType(AppBottomNav), findsNothing);
+    expect(find.byKey(const ValueKey('mini-player')), findsNothing);
 
-        final panel = find.descendant(
-          of: find.byType(Dialog),
-          matching: find.byWidgetPredicate(
-            (widget) => widget is Material && widget.type == MaterialType.card,
-          ),
-        );
-        expect(tester.getSize(panel).width, width == 320 ? 296 : 480);
-        final preview = tester.getRect(
-          find.byKey(const ValueKey('cover-preview')),
-        );
-        expect(preview.width, width == 320 ? 64 : 80);
-        for (final action in [
-          find.widgetWithText(OutlinedButton, 'Change cover'),
-          find.widgetWithText(TextButton, 'Remove cover'),
-        ]) {
-          final button = tester.getRect(action);
-          expect(action.hitTestable(), findsOneWidget);
-          expect(button.left, greaterThan(preview.right));
-          expect(button.top, lessThan(preview.bottom));
-          expect(button.bottom, greaterThan(preview.top));
-          expect(button.height, greaterThanOrEqualTo(44));
-        }
+    for (final label in ['Title', 'Artist', 'Album', 'Genre', 'Year']) {
+      expect(find.byTooltip('Clear $label'), findsOneWidget);
+    }
+    expect(find.byTooltip('Clear Track number'), findsNothing);
+    final title = _metadataField('Title');
+    await tester.showKeyboard(title);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Clear Title'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(title).controller!.text, isEmpty);
+    expect(find.byTooltip('Clear Title'), findsNothing);
+    expect(tester.testTextInput.isVisible, isTrue);
 
-        final yearField = _metadataField('Year');
-        final numberField = _metadataField('Track number');
-        await tester.ensureVisible(numberField);
-        await tester.pumpAndSettle();
-        final year = tester.getRect(yearField);
-        final number = tester.getRect(numberField);
-        if (width == 320) {
-          expect(number.left, year.left);
-          expect(number.top, greaterThan(year.bottom));
-        } else {
-          expect(number.left, greaterThan(year.right));
-          expect(number.top, year.top);
-        }
-        if (width == 320) {
-          final semantics = tester.ensureSemantics();
-          try {
-            final title = _metadataField('Title');
-            await tester.ensureVisible(title);
-            await tester.showKeyboard(title);
-            await tester.pumpAndSettle();
-            expect(find.bySemanticsLabel(RegExp(r'\bTitle\b')), findsWidgets);
-            await tester.sendKeyEvent(LogicalKeyboardKey.tab);
-            await tester.pumpAndSettle();
-            final artistInput = find.descendant(
-              of: _metadataField('Artist'),
-              matching: find.byType(EditableText),
-            );
-            expect(
-              tester.widget<EditableText>(artistInput).focusNode.hasFocus,
-              isTrue,
-            );
-          } finally {
-            semantics.dispose();
-          }
-        }
-        expect(tester.takeException(), isNull);
-      },
+    await tester.tap(find.text('Edit'));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    await tester.showKeyboard(title);
+    await tester.pumpAndSettle();
+    await tester.tapAt(const Offset(4, 300));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 220);
+    await tester.showKeyboard(title);
+    await tester.pumpAndSettle();
+    final save = find.widgetWithText(FilledButton, 'Save');
+    expect(save.hitTestable(), findsOneWidget);
+    expect(tester.getRect(save).top, lessThan(80));
+    await tester.ensureVisible(title);
+    await tester.drag(title, const Offset(0, -80));
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close editor'));
+    await tester.pumpAndSettle();
+    expect(find.byType(EditTrackDetailsPage), findsNothing);
+    expect(find.byType(AppBottomNav), findsOneWidget);
+    expect(find.byKey(const ValueKey('mini-player')), findsOneWidget);
+    expect(app.library.tracks.single.title, a.title);
+  });
+
+  testWidgets('Edit labels respond to field state and theme', (tester) async {
+    final store = _MemorySettingsStore()..mode = ThemeMode.light;
+    await _pumpApp(tester, [a], settingsStore: store);
+    final settings = tester.widget<TunliApp>(find.byType(TunliApp)).settings;
+    await _selectTrackAction(tester, a.title, 'Edit');
+
+    TextStyle labelStyle(String name) =>
+        tester.widget<Text>(find.byKey(ValueKey('edit-label-$name'))).style!;
+    EditableText input(String name) => tester.widget<EditableText>(
+      find.descendant(
+        of: _metadataField(name),
+        matching: find.byType(EditableText),
+      ),
     );
+
+    expect(labelStyle('Title').fontSize, labelText.fontSize);
+    expect(labelStyle('Title').color, AppPalette.light.muted);
+    expect(labelStyle('Year').fontSize, labelText.fontSize);
+    expect(labelStyle('Year').color, AppPalette.light.muted);
+    expect(input('Title').textCapitalization, TextCapitalization.words);
+    expect(input('Year').textCapitalization, TextCapitalization.none);
+
+    await _enterMetadata(tester, 'Year', '2024');
+    expect(labelStyle('Year').fontSize, labelText.fontSize);
+    expect(labelStyle('Year').color, AppPalette.light.muted);
+    await tester.ensureVisible(_metadataField('Title'));
+    await tester.showKeyboard(_metadataField('Title'));
+    await tester.pumpAndSettle();
+    expect(labelStyle('Year').color, AppPalette.light.muted);
+    expect(labelStyle('Title').color, AppPalette.light.muted);
+
+    await settings.setThemeMode(ThemeMode.dark);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pump(const Duration(milliseconds: 40));
+    expect(
+      labelStyle('Title').color,
+      isNot(anyOf(AppPalette.light.muted, AppPalette.dark.muted)),
+    );
+    await tester.pumpAndSettle();
+    expect(labelStyle('Title').fontSize, labelText.fontSize);
+    expect(labelStyle('Title').color, AppPalette.dark.muted);
+    expect(labelStyle('Year').color, AppPalette.dark.muted);
+  });
+
+  for (final width in [320.0, 680.0, 1000.0]) {
+    testWidgets('Edit centers cover and actions at $width px', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        tester.platformDispatcher.clearTextScaleFactorTestValue();
+      });
+      final track = a.copyWith(artPath: 'art/original.png');
+      await _pumpApp(tester, [track]);
+      await _selectTrackAction(tester, track.title, 'Edit');
+
+      final page = find.byType(EditTrackDetailsPage);
+      expect(find.byType(Dialog), findsNothing);
+      expect(tester.getSize(page), Size(width, 568));
+      final form = find.descendant(of: page, matching: find.byType(Form));
+      expect(
+        tester.getSize(form).width,
+        math.min(width, 720) - 2 * AppSpacing.edge,
+      );
+      final preview = tester.getRect(
+        find.byKey(const ValueKey('cover-preview')),
+      );
+      final dividers = find.descendant(
+        of: page,
+        matching: find.byType(Divider),
+      );
+      expect(dividers, findsNothing);
+      expect(preview.width, width == 320 ? 112 : 160);
+      expect(preview.height, preview.width);
+      expect(preview.center.dx, closeTo(tester.getCenter(form).dx, .5));
+      final change = find.widgetWithText(OutlinedButton, 'Change cover');
+      final remove = find.widgetWithText(TextButton, 'Remove cover');
+      final changeBounds = tester.getRect(change);
+      final removeBounds = tester.getRect(remove);
+      expect(changeBounds.top - preview.bottom, moreOrLessEquals(AppSpacing.m));
+      expect(changeBounds.center.dy, closeTo(removeBounds.center.dy, .5));
+      expect(
+        removeBounds.left - changeBounds.right,
+        moreOrLessEquals(AppSpacing.s),
+      );
+      expect(changeBounds.width, moreOrLessEquals(removeBounds.width));
+      expect(
+        (changeBounds.left + removeBounds.right) / 2,
+        closeTo(preview.center.dx, .5),
+      );
+      expect(removeBounds.right - changeBounds.left, lessThanOrEqualTo(360));
+      for (final action in [change, remove]) {
+        expect(action.hitTestable(), findsOneWidget);
+        expect(tester.getSize(action).height, greaterThanOrEqualTo(44));
+      }
+
+      final artist = tester.getRect(_metadataField('Artist'));
+      final artistLabel = tester.getRect(
+        find.byKey(const ValueKey('edit-label-Artist')),
+      );
+      final album = tester.getRect(_metadataField('Album'));
+      expect(
+        album.top - math.max(artist.bottom, artistLabel.bottom),
+        moreOrLessEquals(12),
+      );
+      for (final label in ['Title', 'Artist', 'Album']) {
+        final external = tester.getRect(
+          find.byKey(ValueKey('edit-label-$label')),
+        );
+        final field = _metadataField(label);
+        final input = tester.getRect(field);
+        expect(input.left, artist.left);
+        expect(external.right, lessThanOrEqualTo(input.left));
+        expect(external.top, lessThan(input.bottom));
+        expect(
+          find.descendant(of: field, matching: find.text(label)),
+          findsNothing,
+        );
+        final decoration = tester.widget<TextField>(field).decoration!;
+        expect(decoration.labelText, isNull);
+        expect(decoration.hintText, isNull);
+      }
+
+      final yearField = _metadataField('Year');
+      final numberField = _metadataField('Track number');
+      await tester.ensureVisible(numberField);
+      await tester.pumpAndSettle();
+      final year = tester.getRect(yearField);
+      final number = tester.getRect(numberField);
+      if (width == 320) {
+        expect(number.left, year.left);
+        expect(number.top - year.bottom, moreOrLessEquals(12));
+      } else {
+        expect(number.left - year.right, moreOrLessEquals(128));
+        expect(number.top, year.top);
+      }
+      final save = find.widgetWithText(FilledButton, 'Save');
+      expect(save.hitTestable(), findsOneWidget);
+      final titleBounds = tester.getRect(find.text('Edit'));
+      final saveBounds = tester.getRect(save);
+      expect(saveBounds.center.dy, closeTo(titleBounds.center.dy, 8));
+      expect(saveBounds.left, greaterThan(titleBounds.right));
+      expect(saveBounds.top, lessThan(80));
+      if (width == 320) {
+        final semantics = tester.ensureSemantics();
+        try {
+          final title = _metadataField('Title');
+          await tester.ensureVisible(title);
+          await tester.showKeyboard(title);
+          await tester.pumpAndSettle();
+          final titleSemantics = find.semantics.byLabel('Title');
+          expect(titleSemantics, findsOne);
+          expect(
+            titleSemantics
+                .evaluate()
+                .single
+                .getSemanticsData()
+                .flagsCollection
+                .isTextField,
+            isTrue,
+          );
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pumpAndSettle();
+          final artistInput = find.descendant(
+            of: _metadataField('Artist'),
+            matching: find.byType(EditableText),
+          );
+          expect(
+            tester.widget<EditableText>(artistInput).focusNode.hasFocus,
+            isTrue,
+          );
+        } finally {
+          semantics.dispose();
+        }
+      }
+      expect(tester.takeException(), isNull);
+    });
   }
+
+  testWidgets(
+    'Edit centers the form when it fits and keeps Save above scrolling',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(680, 1100);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pumpApp(tester, [a.copyWith(artPath: 'art/original.png')]);
+      await _selectTrackAction(tester, a.title, 'Edit');
+
+      final form = find.byType(Form);
+      final scroll = find.byType(SingleChildScrollView);
+      final save = find.widgetWithText(FilledButton, 'Save');
+      ScrollPosition position() => tester
+          .state<ScrollableState>(
+            find.ancestor(of: form, matching: find.byType(Scrollable)),
+          )
+          .position;
+      final insetOffset = (AppSpacing.s - AppSpacing.l) / 2;
+      expect(
+        tester.getCenter(form).dy,
+        closeTo(tester.getCenter(scroll).dy + insetOffset, .5),
+      );
+      expect(position().maxScrollExtent, 0);
+      final saveTop = tester.getTopLeft(save).dy;
+
+      tester.view.physicalSize = const Size(320, 430);
+      await tester.pumpAndSettle();
+      expect(position().maxScrollExtent, greaterThan(0));
+      final lastField = _metadataField('Track number');
+      await tester.ensureVisible(lastField);
+      await tester.pumpAndSettle();
+      expect(position().pixels, greaterThan(0));
+      expect(lastField.hitTestable(), findsOneWidget);
+      expect(save.hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(save).dy, saveTop);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Edit centers a single Change cover button without artwork', (
+    tester,
+  ) async {
+    await _pumpApp(tester, [a]);
+    await _selectTrackAction(tester, a.title, 'Edit');
+    final form = find.descendant(
+      of: find.byType(EditTrackDetailsPage),
+      matching: find.byType(Form),
+    );
+    final change = find.widgetWithText(OutlinedButton, 'Change cover');
+    expect(find.text('Remove cover'), findsNothing);
+    expect(tester.getCenter(change).dx, closeTo(tester.getCenter(form).dx, .5));
+    expect(tester.getSize(change).width, 176);
+  });
 
   testWidgets('cover removal previews fallback and only persists on Save', (
     tester,
@@ -677,16 +1160,20 @@ void main() {
     await tester.pumpAndSettle();
     final preview = find.byKey(const ValueKey('cover-preview'));
     Future<void> markForRemoval() async {
-      await _selectTrackAction(tester, track.title, 'Edit details');
+      await _selectTrackAction(tester, track.title, 'Edit');
       expect(tester.widget<Artwork>(preview).path, track.artPath);
+      final center = tester.getCenter(preview).dx;
       await tester.tap(find.text('Remove cover'));
       await tester.pumpAndSettle();
       expect(tester.widget<Artwork>(preview).path, isNull);
       expect(find.text('Remove cover'), findsNothing);
+      final change = find.widgetWithText(OutlinedButton, 'Change cover');
+      expect(tester.getCenter(preview).dx, center);
+      expect(tester.getCenter(change).dx, center);
     }
 
     await markForRemoval();
-    await tester.tap(find.text('Cancel'));
+    await tester.tap(find.byTooltip('Close editor'));
     await tester.pumpAndSettle();
     expect(app.library.tracks.single.artPath, track.artPath);
     await markForRemoval();
@@ -706,9 +1193,10 @@ void main() {
     FilePickerPlatform.instance = picker;
     addTearDown(() => FilePickerPlatform.instance = originalPicker);
     final app = await _pumpApp(tester, [a]);
-    await _selectTrackAction(tester, a.title, 'Edit details');
+    await _selectTrackAction(tester, a.title, 'Edit');
     final change = find.widgetWithText(OutlinedButton, 'Change cover');
     final preview = find.byKey(const ValueKey('cover-preview'));
+    final bounds = tester.getRect(preview);
     picker.cover = _PickedCover(fixtureCover, reportedLength: artworkLimit + 1);
     await tester.tap(change);
     await tester.pumpAndSettle();
@@ -725,6 +1213,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(tester.widget<Artwork>(preview).bytes, fixtureCover);
+    expect(tester.getRect(preview), bounds);
     expect(app.library.tracks.single.artPath, isNull);
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
@@ -838,7 +1327,11 @@ void main() {
       await _nav(tester, 'Import');
       expect(mini, findsOneWidget);
       await _openPlayer(tester, a.title);
-      expect(find.text('Now playing'), findsOneWidget);
+      expect(find.text('Now playing'), findsNothing);
+      expect(
+        tester.getSemantics(_inFullPlayer(find.text(a.title))),
+        isSemantics(label: a.title, isHeader: true),
+      );
       final bar = find.byKey(const ValueKey('full-player-progress'));
       expect(tester.widget<SeekBar>(bar).progress, .5);
       expect(tester.getSemantics(bar).value, '50 percent');
@@ -868,16 +1361,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.engine.seekCalls.last.inSeconds, closeTo(50, 1));
 
-      await tester.tap(find.byTooltip('Repeat off'));
+      await tester.tap(_playerActionWithTooltip('Repeat off'));
       await tester.pumpAndSettle();
       expect(app.player.repeat, RepeatMode.all);
-      await tester.tap(find.byTooltip('Repeat all'));
+      await tester.tap(_playerActionWithTooltip('Repeat all'));
       await tester.pumpAndSettle();
       expect(app.player.repeat, RepeatMode.one);
-      await tester.tap(find.byTooltip('Shuffle off'));
+      await tester.tap(_playerActionWithTooltip('Shuffle off'));
       await tester.pumpAndSettle();
       expect(app.player.shuffle, isTrue);
-      await tester.tap(find.byTooltip('Shuffle on'));
+      await tester.tap(_playerActionWithTooltip('Shuffle on'));
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(QueueRow, b.title));
       await tester.pumpAndSettle();
@@ -893,6 +1386,266 @@ void main() {
       await tester.pumpAndSettle();
       expect(mini, findsOneWidget);
       semantics.dispose();
+    },
+  );
+
+  testWidgets('full player paints a rounded progress track and focus tint', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await app.player.seek(const Duration(milliseconds: 1));
+    await _openPlayer(tester, a.title);
+
+    final bar = find.byKey(const ValueKey('full-player-progress'));
+    final paint = find.descendant(of: bar, matching: find.byType(CustomPaint));
+    final palette = tester.element(bar).palette;
+    final size = tester.getSize(paint);
+    RRect roundedTrack(double width) => RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, width, size.height),
+      Radius.circular(size.height / 2),
+    );
+
+    expect(
+      tester.renderObject(paint),
+      paints
+        ..rrect(rrect: roundedTrack(size.width), color: palette.progressTrack)
+        ..rrect(rrect: roundedTrack(size.height), color: palette.primary),
+    );
+    await tester.tap(bar);
+    await tester.pumpAndSettle();
+    expect(
+      tester.renderObject(paint),
+      paints
+        ..rrect(
+          rrect: roundedTrack(size.width),
+          color: Color.lerp(palette.progressTrack, palette.text, .35),
+        )
+        ..rrect(rrect: roundedTrack(size.width / 2), color: palette.primary),
+    );
+  });
+
+  testWidgets(
+    'full-player queue divider spans the layout and rows stay capped',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      await _pumpApp(tester, [a, b]);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, a.title);
+
+      final divider = _inFullPlayer(find.byType(Divider));
+      final row = _inFullPlayer(find.byType(QueueRow));
+      expect(divider, findsOneWidget);
+      expect(row, findsOneWidget);
+      for (final (viewport, left, width, rowWidth) in [
+        (const Size(400, 900), 0.0, 400.0, 400.0),
+        (const Size(650, 900), 0.0, 650.0, 420.0),
+        (const Size(1280, 720), 652.0, 458.0, 420.0),
+      ]) {
+        tester.view.physicalSize = viewport;
+        await tester.pumpAndSettle();
+        final line = tester.getRect(divider);
+        final content = tester.getRect(row);
+        expect(line.left, left);
+        expect(line.width, width);
+        expect(content.width, rowWidth);
+        expect(content.center.dx, line.center.dx);
+      }
+    },
+  );
+
+  testWidgets('mini player swipes change tracks and leave taps working', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a, b, c]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    final mini = find.byKey(const ValueKey('mini-player'));
+    Finder button(String label) =>
+        find.descendant(of: mini, matching: find.byTooltip(label));
+
+    await tester.fling(mini, const Offset(-120, 0), 1000);
+    await tester.pumpAndSettle();
+    expect(app.player.current, b);
+    expect(find.byType(FullPlayerPage), findsNothing);
+
+    await tester.flingFrom(
+      tester.getCenter(button('Pause')),
+      const Offset(120, 0),
+      1000,
+      deviceKind: PointerDeviceKind.mouse,
+    );
+    await tester.pumpAndSettle();
+    expect(app.player.current, a);
+    expect(app.player.isPlaying, isTrue);
+    expect(app.engine.pauseCalls, 0);
+
+    await tester.tap(button('Pause'));
+    await tester.pumpAndSettle();
+    expect(app.player.isPlaying, isFalse);
+    await tester.tap(button('Play'));
+    await tester.pumpAndSettle();
+    expect(app.player.isPlaying, isTrue);
+    await tester.tap(button('Next track'));
+    await tester.pumpAndSettle();
+    expect(app.player.current, b);
+    await tester.tap(button('Previous track'));
+    await tester.pumpAndSettle();
+    expect(app.player.current, a);
+
+    await _nav(tester, 'Library');
+    await _openPlayer(tester, a.title);
+    expect(find.byType(FullPlayerPage), findsOneWidget);
+  });
+
+  testWidgets(
+    'mini player uses distance, direction, and speed to commit a swipe',
+    (tester) async {
+      final app = await _pumpApp(tester, [a, b, c]);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      final mini = find.byKey(const ValueKey('mini-player'));
+      Finder title(Track track) =>
+          find.descendant(of: mini, matching: find.text(track.title));
+      final position = tester.getTopLeft(title(a));
+      final bounds = tester.getRect(mini);
+      expect(tester.widget<Material>(mini).clipBehavior, Clip.antiAlias);
+
+      final shortDrag = await tester.startGesture(bounds.center);
+      await shortDrag.moveBy(
+        const Offset(-29, 0),
+        timeStamp: const Duration(milliseconds: 250),
+      );
+      await tester.pump();
+      final displaced = tester.getTopLeft(title(a)).dx;
+      expect(displaced, lessThan(position.dx));
+      await shortDrag.up(timeStamp: const Duration(milliseconds: 500));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(
+        tester.getTopLeft(title(a)).dx,
+        inExclusiveRange(displaced, position.dx),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(title(a)), position);
+      expect(app.player.current, a);
+
+      await tester.drag(mini, const Offset(-65, -130));
+      await tester.pumpAndSettle();
+      expect(app.player.current, a);
+      expect(tester.getTopLeft(title(a)), position);
+
+      final flick = await tester.startGesture(bounds.center);
+      for (var step = 1; step <= 4; step++) {
+        await flick.moveBy(
+          const Offset(-8, 0),
+          timeStamp: Duration(milliseconds: step * 8),
+        );
+      }
+      await flick.up(timeStamp: const Duration(milliseconds: 36));
+      await tester.pumpAndSettle();
+      expect(app.player.current, b);
+
+      await app.player.seek(const Duration(seconds: 9));
+      final slowSwipe = await tester.startGesture(bounds.center);
+      await slowSwipe.moveBy(
+        const Offset(42, 0),
+        timeStamp: const Duration(milliseconds: 400),
+      );
+      await slowSwipe.up(timeStamp: const Duration(milliseconds: 650));
+      await tester.pumpAndSettle();
+      expect(app.player.current, b);
+      expect(app.player.position, Duration.zero);
+    },
+  );
+
+  testWidgets(
+    'mini player bounds the slide across track changes and cancellation',
+    (tester) async {
+      final app = await _pumpApp(tester, [a, b, c]);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      final mini = find.byKey(const ValueKey('mini-player'));
+      double titleLeft(Track track) => tester
+          .getTopLeft(
+            find.descendant(of: mini, matching: find.text(track.title)),
+          )
+          .dx;
+      final bounds = tester.getRect(mini);
+      final restingLeft = titleLeft(a);
+      final drag = await tester.startGesture(bounds.center);
+      await drag.moveBy(const Offset(-180, 0));
+      await tester.pump();
+      final draggedLeft = titleLeft(a);
+      expect(restingLeft - draggedLeft, inInclusiveRange(0, 56));
+      expect(tester.getRect(mini), bounds);
+
+      app.engine.complete();
+      await tester.pumpAndSettle();
+      expect(app.player.current, b);
+      expect(titleLeft(b), draggedLeft);
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(app.player.current, b);
+      expect(titleLeft(b), restingLeft);
+      expect(tester.getRect(mini), bounds);
+    },
+  );
+
+  testWidgets(
+    'mini player offers track actions and resets instantly with reduced motion',
+    (tester) async {
+      final dispatcher = tester.platformDispatcher;
+      dispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+      final app = await _pumpApp(tester, [a, b, c]);
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      final mini = find.byKey(const ValueKey('mini-player'));
+      final group = find.semantics.byLabel('Mini player');
+      expect(
+        find.semantics.byPredicate(
+          (node) => node.getSemanticsData().hint == 'Open full player',
+        ),
+        findsOne,
+      );
+      tester.semantics.customAction(
+        group,
+        const CustomSemanticsAction(label: 'Next track'),
+      );
+      await tester.pumpAndSettle();
+      expect(app.player.current, b);
+      tester.semantics.customAction(
+        group,
+        const CustomSemanticsAction(label: 'Previous track'),
+      );
+      await tester.pumpAndSettle();
+      expect(app.player.current, a);
+
+      double titleLeft(Track track) => tester
+          .getTopLeft(
+            find.descendant(of: mini, matching: find.text(track.title)),
+          )
+          .dx;
+      final restingLeft = titleLeft(a);
+      final point = tester.getCenter(mini);
+      final drag = await tester.startGesture(
+        point,
+        kind: PointerDeviceKind.trackpad,
+      );
+      await drag.panZoomUpdate(point, pan: const Offset(-88, 0));
+      await tester.pump();
+      expect(titleLeft(a), lessThan(restingLeft));
+      await drag.panZoomEnd();
+      await tester.pump();
+      await tester.pump();
+      expect(app.player.current, b);
+      expect(titleLeft(b), restingLeft);
     },
   );
 
@@ -1060,7 +1813,12 @@ void main() {
       final track = a.copyWith(
         title: 'A very long track title that needs more than a line to display',
       );
-      await _pumpApp(tester, [track, b, c]);
+      await _pumpApp(tester, [
+        track,
+        b,
+        c,
+        for (var i = 0; i < 4; i++) testTrack('queue-$i', title: 'Queue $i'),
+      ]);
       await tester.tap(find.text(track.title));
       await tester.pumpAndSettle();
       final mini = find.byKey(const ValueKey('mini-player'));
@@ -1107,19 +1865,31 @@ void main() {
       );
       expect(playerTitle.style?.fontSize, compact ? 16 : 20);
       final seekBar = tester.widget<SeekBar>(bar);
+      final palette = tester.element(bar).palette;
       final barBounds = tester.getRect(bar);
       final timerTop = tester.getTopLeft(find.text('0:00')).dy;
       expect(barBounds.height, 32);
+      expect(seekBar.trackHeight, 4);
+      expect(seekBar.color, palette.primary);
+      expect(seekBar.trackColor, palette.progressTrack);
       expect(
         timerTop - (barBounds.center.dy + seekBar.trackHeight / 2),
-        moreOrLessEquals(compact ? 14.5 : 16.5),
+        moreOrLessEquals(compact ? 14.0 : 16.0),
       );
       final actions = [
         for (final action in ['share', 'equalizer', 'speed'])
           find.byKey(ValueKey('full-player-$action')),
+        for (final mode in ['Shuffle off', 'Repeat off'])
+          _playerActionWithTooltip(mode),
       ];
       for (final action in actions) {
         expect(action.hitTestable(), findsOneWidget);
+      }
+      for (final action in actions.skip(1)) {
+        expect(
+          tester.getCenter(action).dy,
+          closeTo(tester.getCenter(actions.first).dy, .001),
+        );
       }
       _expectSeparatedControls(tester, actions, gap: AppSpacing.s);
       expect(tester.getSize(bar).width, tester.getSize(art).width);
@@ -1136,16 +1906,22 @@ void main() {
       );
       _expectSeparatedControls(tester, [
         for (final tooltip in [
-          'Shuffle off',
+          'Back 10 seconds',
           'Previous track',
           'Pause',
           'Next track',
-          'Repeat off',
+          'Forward 10 seconds',
         ])
           _inFullPlayer(find.byTooltip(tooltip)),
       ]);
-      expect(find.text('View all').hitTestable(), findsOneWidget);
-      await tester.tap(find.text('View all'));
+      expect(
+        _inFullPlayer(find.byType(QueueRow)),
+        findsNWidgets(compact ? 4 : 5),
+      );
+      final viewQueue = find.text('View all');
+      await tester.ensureVisible(viewQueue);
+      expect(viewQueue.hitTestable(), findsOneWidget);
+      await tester.tap(viewQueue);
       await tester.pumpAndSettle();
       expect(find.byTooltip('Close queue').hitTestable(), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -1248,9 +2024,23 @@ void main() {
   testWidgets('bottom navigation keeps accessible icon destinations', (
     tester,
   ) async {
+    final dispatcher = tester.platformDispatcher;
+    addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
     await _pumpApp(tester, []);
     final nav = find.byType(AppBottomNav);
     expect(find.descendant(of: nav, matching: find.byType(Text)), findsNothing);
+    final palette = tester.element(nav).palette;
+    Finder indicator(int index) => find.byKey(ValueKey('nav-indicator-$index'));
+    BoxDecoration decoration(int index) =>
+        tester
+                .widget<DecoratedBox>(
+                  find.descendant(
+                    of: indicator(index),
+                    matching: find.byType(DecoratedBox),
+                  ),
+                )
+                .decoration
+            as BoxDecoration;
 
     void expectDestination(String name, {required bool selected}) {
       final destination = _navDestination(name);
@@ -1276,12 +2066,33 @@ void main() {
 
     expectDestination('Tracks', selected: true);
     expectDestination('Library', selected: false);
-    await _nav(tester, 'Library');
+    expect(tester.getSize(indicator(0)), const Size(48, 30));
+    expect(decoration(0).color, palette.selection);
+    expect(decoration(0).borderRadius, AppRadius.standard);
+    expect(decoration(1).color, Colors.transparent);
+    await tester.tap(_navDestination('Library'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    expect(
+      decoration(1).color,
+      isNot(anyOf(Colors.transparent, palette.selection)),
+    );
+    await tester.pumpAndSettle();
     expectDestination('Tracks', selected: false);
     expectDestination('Library', selected: true);
     expectDestination('Settings', selected: false);
-    await _nav(tester, 'Settings');
+    expect(decoration(0).color, Colors.transparent);
+    expect(decoration(1).color, palette.selection);
+
+    dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+      disableAnimations: true,
+    );
+    await tester.pump();
+    await tester.tap(_navDestination('Settings'));
+    await tester.pump();
     expectDestination('Settings', selected: true);
+    expect(decoration(1).color, Colors.transparent);
+    expect(decoration(3).color, palette.selection);
   });
 
   testWidgets('appearance follows the OS and remembers explicit choices', (
@@ -1411,16 +2222,27 @@ void main() {
 
     expect(
       tester.widget<MaterialApp>(material).themeAnimationCurve,
-      Curves.easeOut,
+      Curves.fastOutSlowIn,
     );
     expect(
       tester.widget<MaterialApp>(material).themeAnimationDuration,
-      const Duration(milliseconds: 220),
+      const Duration(milliseconds: 200),
     );
     await _selectTheme(tester, 'Dark');
     await tester.pump();
     expect(background(), AppPalette.light.background);
-    await tester.pump(const Duration(milliseconds: 110));
+    await tester.pump(const Duration(milliseconds: 100));
+    final palette = tester.element(page).palette;
+    expect(
+      palette.progressTrack,
+      isNot(
+        anyOf(AppPalette.light.progressTrack, AppPalette.dark.progressTrack),
+      ),
+    );
+    expect(
+      palette.selection,
+      isNot(anyOf(AppPalette.light.selection, AppPalette.dark.selection)),
+    );
     expect(
       background(),
       isNot(anyOf(AppPalette.light.background, AppPalette.dark.background)),
@@ -1450,6 +2272,103 @@ void main() {
     expect(background(), AppPalette.light.background);
   });
 
+  testWidgets(
+    'theme changes reuse large track queries and preserve page state',
+    (tester) async {
+      final track = _QueryCountingTrack();
+      final app = await _pumpApp(tester, [
+        track,
+        for (var i = 1; i < 1000; i++)
+          testTrack(
+            'song-$i',
+            title: 'Song ${i.toString().padLeft(3, '0')}',
+            artist: track.artist,
+            album: track.album,
+            genre: track.genre,
+          ),
+      ], settingsStore: _MemorySettingsStore()..mode = ThemeMode.light);
+      final settings = tester.widget<TunliApp>(find.byType(TunliApp)).settings;
+      final tracksPage = find.byType(TracksPage);
+      final tracksSearch = find.descendant(
+        of: tracksPage,
+        matching: find.byType(TextField),
+      );
+      final tracksList = find.descendant(
+        of: tracksPage,
+        matching: find.byType(ListView),
+      );
+      double scrollOffset() => tester
+          .state<ScrollableState>(
+            find.descendant(of: tracksList, matching: find.byType(Scrollable)),
+          )
+          .position
+          .pixels;
+
+      await tester.enterText(tracksSearch, 'Song');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(track.title));
+      await tester.pumpAndSettle();
+      await tester.drag(tracksList, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      final offset = scrollOffset();
+      expect(offset, greaterThan(0));
+
+      await _nav(tester, 'Library');
+      await tester.tap(find.byTooltip('Filter library by genre'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, track.genre));
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(track.artist).hitTestable().first);
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), 'Song 00');
+      await tester.pumpAndSettle();
+      final detail = find.byType(GroupDetailPage);
+      final group = tester.widget<GroupDetailPage>(detail).group;
+      final reads = track.searchReads;
+      expect(reads, greaterThan(0));
+
+      await _nav(tester, 'Settings');
+      await _selectTheme(tester, 'Dark');
+      await tester.pump();
+      for (var i = 0; i < 13; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      expect(
+        tester.element(find.byType(SettingsPage)).palette.background,
+        AppPalette.dark.background,
+      );
+      expect(track.searchReads, reads);
+
+      await _nav(tester, 'Library');
+      expect(tester.widget<GroupDetailPage>(detail).group, same(group));
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller?.text,
+        'Song 00',
+      );
+      await _openPlayer(tester, track.title);
+      await settings.setThemeMode(ThemeMode.light);
+      await tester.pumpAndSettle();
+      expect(
+        tester.element(find.byType(FullPlayerPage)).palette.background,
+        AppPalette.light.background,
+      );
+      expect(app.player.isPlaying, isTrue);
+      expect(app.engine.sourceCalls, [track.filePath]);
+      expect(track.searchReads, reads);
+
+      await tester.tap(find.byTooltip('Close player'));
+      await tester.pumpAndSettle();
+      await _nav(tester, 'Tracks');
+      expect(tester.widget<TextField>(tracksSearch).controller?.text, 'Song');
+      expect(scrollOffset(), offset);
+
+      await app.library.add(testTrack('new', title: 'Song 0000'));
+      await tester.pumpAndSettle();
+      expect(track.searchReads, greaterThan(reads));
+    },
+  );
+
   testWidgets('a short pull reveals Tracks behind the modal barrier', (
     tester,
   ) async {
@@ -1476,10 +2395,9 @@ void main() {
       await _openPlayer(tester, a.title);
 
       final surface = _inFullPlayer(find.byType(Scaffold));
+      final header = find.byKey(const ValueKey('full-player-header'));
       final start = tester.getTopLeft(surface).dy;
-      final pull = await tester.startGesture(
-        tester.getCenter(find.text('Now playing')),
-      );
+      final pull = await tester.startGesture(tester.getCenter(header));
       await pull.moveBy(const Offset(0, 24));
       await tester.pump(const Duration(milliseconds: 100));
       await pull.moveBy(const Offset(0, 65));
@@ -1514,7 +2432,7 @@ void main() {
       await pull.up();
       await tester.pumpAndSettle();
       expect(tester.getTopLeft(surface).dy, start);
-      expect(find.text('Now playing'), findsOneWidget);
+      expect(header, findsOneWidget);
     } finally {
       semantics.dispose();
     }
@@ -1622,11 +2540,9 @@ void main() {
     await tester.tap(find.text(a.title));
     await tester.pumpAndSettle();
     await _openPlayer(tester, a.title);
-    await tester.flingFrom(
-      tester.getCenter(find.text('Now playing')),
-      const Offset(0, 55),
-      1200,
-    );
+    final handle = find.byKey(const ValueKey('full-player-drag-handle'));
+    expect(tester.getSize(handle), const Size(32, 3));
+    await tester.flingFrom(tester.getCenter(handle), const Offset(0, 55), 1200);
     await tester.pumpAndSettle();
     expect(find.byType(FullPlayerPage), findsNothing);
   });
@@ -1650,7 +2566,7 @@ void main() {
     await tester.pumpAndSettle();
     await _openPlayer(tester, a.title);
 
-    final header = find.text('Now playing');
+    final header = find.byKey(const ValueKey('full-player-header'));
     final start = tester.getCenter(header);
     final shortPull = await tester.startGesture(start);
     await shortPull.moveBy(const Offset(0, 25));
