@@ -107,6 +107,7 @@ void main() {
       expect(item.art?.bytes, fixtureCover);
       expect(progress.map((entry) => entry.phase), [
         YouTubeDownloadPhase.converting,
+        YouTubeDownloadPhase.preparing,
         YouTubeDownloadPhase.downloading,
         YouTubeDownloadPhase.downloading,
       ]);
@@ -134,6 +135,7 @@ void main() {
           ),
         ),
       );
+      expect(downloader.resolveCalls, 1);
       expect(downloader.downloadCalls, 1);
     },
   );
@@ -147,10 +149,27 @@ void main() {
       final downloader = _FakeYouTubeDownloader(
         await source.readAsBytes(),
         hasThumbnail: false,
+        wait: const Duration(milliseconds: 50),
       );
       addTearDown(downloader.close);
       importer = ImportService(library, downloader: downloader);
-      final item = await importer.downloadYouTube(_youtubeUrl);
+      final clock = Stopwatch()..start();
+      final preparation = <double?>[];
+      final item = await importer.downloadYouTube(
+        _youtubeUrl,
+        onProgress: (progress) {
+          if (progress.phase == YouTubeDownloadPhase.preparing) {
+            preparation.add(progress.fraction);
+          }
+          if (progress.phase == YouTubeDownloadPhase.downloading) {
+            expect(
+              clock.elapsed,
+              greaterThanOrEqualTo(const Duration(milliseconds: 450)),
+            );
+          }
+        },
+      );
+      expect(preparation, [null, closeTo(250 / 450, 0.001), 1.0]);
       expect(item.art, isNull);
       await item.release();
       expect(await downloader.target.parent.exists(), isFalse);
@@ -267,12 +286,15 @@ class _FakeYouTubeDownloader extends YouTubeDownloader {
     this.bytes, {
     this.hasThumbnail = true,
     this.failDownload = false,
+    this.wait = Duration.zero,
   });
 
   final List<int> bytes;
   final bool hasThumbnail;
   final bool failDownload;
   late File target;
+  final Duration wait;
+  int resolveCalls = 0;
   int downloadCalls = 0;
 
   @override
@@ -284,13 +306,23 @@ class _FakeYouTubeDownloader extends YouTubeDownloader {
     return const YouTubeTrackInfo(
       videoId: 'example',
       title: 'Latest Song - Atlas',
-      downloadUrl: 'https://audio.example/latest.mp3',
+      pageUrl: 'https://provider.example/latest.html',
+    );
+  }
+
+  @override
+  Future<YouTubeResolvedLink> resolveLink(YouTubeTrackInfo info) async {
+    resolveCalls++;
+    return YouTubeResolvedLink(
+      url: Uri.parse('https://audio.example/latest.mp3'),
+      pageUrl: info.pageUrl,
+      wait: wait,
     );
   }
 
   @override
   Future<void> download(
-    YouTubeTrackInfo info,
+    YouTubeResolvedLink link,
     File target, {
     void Function(double? fraction)? onProgress,
   }) async {

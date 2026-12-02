@@ -41,6 +41,10 @@ class _ImportPageState extends State<ImportPage> {
     return switch (_ytProgress?.phase) {
       null => '',
       YouTubeDownloadPhase.converting => 'Converting link...',
+      YouTubeDownloadPhase.preparing =>
+        fraction == null
+            ? 'Preparing download...'
+            : 'Preparing download ${(fraction * 100).round()}%',
       YouTubeDownloadPhase.downloading =>
         fraction == null
             ? 'Downloading audio...'

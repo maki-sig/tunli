@@ -109,6 +109,7 @@ class ImportService {
     void Function(YouTubeDownloadProgress)? onProgress,
   }) async {
     const converting = YouTubeDownloadPhase.converting;
+    const preparing = YouTubeDownloadPhase.preparing;
     const downloading = YouTubeDownloadPhase.downloading;
     final downloader = _downloader ?? YouTubeDownloader();
     try {
@@ -123,6 +124,12 @@ class ImportService {
         );
       }
 
+      onProgress?.call(const YouTubeDownloadProgress(preparing));
+      final link = await downloader.resolveLink(info);
+      if (link.wait > Duration.zero) {
+        await _waitForLink(link.wait, onProgress: onProgress);
+      }
+
       final name = _downloadName(info);
       final staging = await Directory.systemTemp.createTemp('tunli-yt-');
       final target = File(p.join(staging.path, 'source.mp3'));
@@ -135,7 +142,7 @@ class ImportService {
       try {
         onProgress?.call(const YouTubeDownloadProgress(downloading));
         await downloader.download(
-          info,
+          link,
           target,
           onProgress: (fraction) =>
               onProgress?.call(YouTubeDownloadProgress(downloading, fraction)),
@@ -274,6 +281,23 @@ class ImportService {
         }
       }
     }
+  }
+}
+
+Future<void> _waitForLink(
+  Duration wait, {
+  void Function(YouTubeDownloadProgress)? onProgress,
+}) async {
+  const tick = 250;
+  final total = wait.inMilliseconds + 400;
+  var elapsed = 0;
+  while (elapsed < total) {
+    final step = (total - elapsed).clamp(0, tick);
+    await Future<void>.delayed(Duration(milliseconds: step));
+    elapsed += step;
+    onProgress?.call(
+      YouTubeDownloadProgress(YouTubeDownloadPhase.preparing, elapsed / total),
+    );
   }
 }
 

@@ -113,7 +113,7 @@ class _FakeImport extends ImportService {
     item.status = ImportStatus.ready;
   }
 
-  Completer<void>? conversionGate, downloadGate;
+  Completer<void>? conversionGate, preparationGate, downloadGate;
   YouTubeDownloadException? downloadError;
   int downloadCalls = 0;
 
@@ -128,6 +128,10 @@ class _FakeImport extends ImportService {
     );
     await conversionGate?.future;
     if (downloadError case final error?) throw error;
+    onProgress?.call(
+      const YouTubeDownloadProgress(YouTubeDownloadPhase.preparing, 0.25),
+    );
+    await preparationGate?.future;
     onProgress?.call(
       const YouTubeDownloadProgress(YouTubeDownloadPhase.downloading, 0.5),
     );
@@ -1875,6 +1879,7 @@ void main() {
         onImporter: (value) => importer = value,
       );
       final conversion = importer.conversionGate = Completer<void>();
+      final preparation = importer.preparationGate = Completer<void>();
       final download = importer.downloadGate = Completer<void>();
       await _nav(tester, 'Import');
 
@@ -1915,6 +1920,10 @@ void main() {
       conversion.complete();
       await tester.pump();
       await _nav(tester, 'Import');
+      expect(tester.widget<LinearProgressIndicator>(progress).value, 0.25);
+      expect(find.text('Preparing download 25%'), findsOneWidget);
+      preparation.complete();
+      await tester.pumpAndSettle();
       expect(tester.widget<LinearProgressIndicator>(progress).value, 0.5);
       expect(find.text('Downloading 50%'), findsOneWidget);
       download.complete();
