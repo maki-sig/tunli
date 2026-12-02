@@ -37,6 +37,7 @@ class ImportFile {
   final PlatformFile? picked;
   final String? fingerprintOverride;
   ({Uint8List bytes, String extension})? art;
+  bool artCleared = false;
   Directory? _staging;
   int size = 0;
   ImportStatus status = ImportStatus.reading;
@@ -238,7 +239,8 @@ class ImportService {
     var committed = false;
     try {
       audio = await store.copyAudio(item.path!, id, item.extension);
-      final cover = item.art ?? await metadata.cover(audio);
+      final cover =
+          item.art ?? (item.artCleared ? null : await metadata.cover(audio));
       if (cover != null) {
         try {
           art = await store.writeArt(cover.bytes, id, cover.extension);

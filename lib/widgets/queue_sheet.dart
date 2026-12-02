@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import '../core/app_scope.dart';
@@ -74,10 +76,26 @@ class QueueSheet extends StatelessWidget {
                             style: context.metaText,
                           ),
                         )
-                      : ListView.builder(
+                      : ReorderableListView.builder(
+                          buildDefaultDragHandles: false,
                           itemCount: queue.length,
+                          onReorderItem: (from, to) =>
+                              unawaited(player.reorderQueue(from, to)),
+                          proxyDecorator: (child, _, _) => Material(
+                            color: context.palette.raised,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: AppRadius.standard,
+                              side: BorderSide(
+                                color: context.palette.lineStrong,
+                              ),
+                            ),
+                            clipBehavior: Clip.antiAlias,
+                            child: child,
+                          ),
                           itemBuilder: (context, index) => QueueRow(
+                            key: ObjectKey(player.queueEntryIdentity(index)),
                             track: queue[index],
+                            reorderIndex: index,
                             selected: index == player.currentIndex,
                             playing:
                                 player.isPlaying &&
@@ -116,12 +134,14 @@ class QueueRow extends StatelessWidget {
     this.playing = false,
     required this.onTap,
     this.onRemove,
+    this.reorderIndex,
   });
 
   final Track track;
   final bool selected, playing;
   final VoidCallback onTap;
   final VoidCallback? onRemove;
+  final int? reorderIndex;
 
   @override
   Widget build(BuildContext context) => Material(
@@ -137,6 +157,27 @@ class QueueRow extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.l),
           child: Row(
             children: [
+              if (reorderIndex case final index?) ...[
+                ReorderableDragStartListener(
+                  index: index,
+                  child: MouseRegion(
+                    cursor: SystemMouseCursors.grab,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () {},
+                      child: Tooltip(
+                        message: 'Reorder ${track.title}',
+                        child: const SizedBox(
+                          width: 28,
+                          height: 46,
+                          child: Icon(Icons.drag_indicator, size: 18),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
               Artwork(label: track.album, size: 28, path: track.artPath),
               const SizedBox(width: AppSpacing.m),
               Expanded(

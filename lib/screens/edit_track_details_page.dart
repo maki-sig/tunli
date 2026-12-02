@@ -23,25 +23,61 @@ typedef TrackDetailsEdit = ({
   bool removeArt,
 });
 
+class TrackDetailsDraft {
+  const TrackDetailsDraft({
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.genre,
+    this.year,
+    this.trackNumber,
+    this.artPath,
+    this.artBytes,
+  });
+
+  final String title, artist, album, genre;
+  final int? year, trackNumber;
+  final String? artPath;
+  final Uint8List? artBytes;
+}
+
 Future<void> openEditTrackDetails(
   BuildContext context,
   Track track, {
   required Future<void> Function(TrackDetailsEdit) onSave,
+}) => openTrackDetailsEditor(
+  context,
+  TrackDetailsDraft(
+    title: track.title,
+    artist: track.artist,
+    album: track.album,
+    genre: track.genre,
+    year: track.year,
+    trackNumber: track.trackNumber,
+    artPath: track.artPath,
+  ),
+  onSave: onSave,
+);
+
+Future<void> openTrackDetailsEditor(
+  BuildContext context,
+  TrackDetailsDraft initial, {
+  required Future<void> Function(TrackDetailsEdit) onSave,
 }) => Navigator.of(context).push<void>(
   MaterialPageRoute<void>(
     fullscreenDialog: true,
-    builder: (_) => EditTrackDetailsPage(track: track, onSave: onSave),
+    builder: (_) => EditTrackDetailsPage(initial: initial, onSave: onSave),
   ),
 );
 
 class EditTrackDetailsPage extends StatefulWidget {
   const EditTrackDetailsPage({
     super.key,
-    required this.track,
+    required this.initial,
     required this.onSave,
   });
 
-  final Track track;
+  final TrackDetailsDraft initial;
   final Future<void> Function(TrackDetailsEdit) onSave;
 
   @override
@@ -62,13 +98,13 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
   final _form = GlobalKey<FormState>();
   final _rejectedNumberFields = <String>{};
   late final _fields = {
-    'Title': TextEditingController(text: widget.track.title),
-    'Artist': TextEditingController(text: widget.track.artist),
-    'Album': TextEditingController(text: widget.track.album),
-    'Genre': TextEditingController(text: widget.track.genre),
-    'Year': TextEditingController(text: widget.track.year?.toString()),
+    'Title': TextEditingController(text: widget.initial.title),
+    'Artist': TextEditingController(text: widget.initial.artist),
+    'Album': TextEditingController(text: widget.initial.album),
+    'Genre': TextEditingController(text: widget.initial.genre),
+    'Year': TextEditingController(text: widget.initial.year?.toString()),
     'Track number': TextEditingController(
-      text: widget.track.trackNumber?.toString(),
+      text: widget.initial.trackNumber?.toString(),
     ),
   };
   late final _fieldKeys = {
@@ -84,7 +120,9 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
 
   bool get _busy => _saving || _picking;
   bool get _hasCover =>
-      _cover != null || (!_removeArt && widget.track.artPath != null);
+      _cover != null ||
+      (!_removeArt &&
+          (widget.initial.artPath != null || widget.initial.artBytes != null));
 
   String _value(String label) => _fields[label]!.text.trim();
 
@@ -392,8 +430,9 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
             key: const ValueKey('cover-preview'),
             label: _value('Album'),
             size: previewSize,
-            path: _removeArt ? null : widget.track.artPath,
-            bytes: _cover?.bytes,
+            path: _removeArt ? null : widget.initial.artPath,
+            bytes:
+                _cover?.bytes ?? (_removeArt ? null : widget.initial.artBytes),
           ),
           const SizedBox(height: AppSpacing.m),
           ConstrainedBox(

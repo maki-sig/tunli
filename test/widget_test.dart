@@ -85,8 +85,19 @@ final class _PickedCover extends PlatformFile {
   Stream<Uint8List> readAsByteStream() => Stream.value(bytes);
 }
 
+class _FakeMetadata extends MetadataService {
+  Completer<({Uint8List bytes, String extension})?>? coverRead;
+  int coverCalls = 0;
+
+  @override
+  Future<({Uint8List bytes, String extension})?> cover(String path) async {
+    coverCalls++;
+    return await coverRead?.future;
+  }
+}
+
 class _FakeImport extends ImportService {
-  _FakeImport(super.library);
+  _FakeImport(super.library) : super(metadata: _FakeMetadata());
 
   final read = Completer<void>();
   final picks = [
@@ -151,9 +162,30 @@ class _FakeImport extends ImportService {
       ..status = ImportStatus.ready;
   }
 
+  Completer<bool>? importGate;
+
   @override
   Future<void> importOne(ImportFile item) async {
-    await library.add(testTrack('fresh', title: item.tags!.title));
+    if (await importGate?.future == false) {
+      item.status = ImportStatus.failed;
+      item.error = 'This file could not be imported';
+      return;
+    }
+    final tags = item.tags!;
+    await library.add(
+      Track(
+        id: 'fresh',
+        title: tags.title,
+        artist: tags.artist,
+        album: tags.album,
+        genre: tags.genre,
+        duration: tags.duration,
+        filePath: item.path!,
+        fileSize: item.size,
+        sourceFingerprint: item.fingerprint,
+        addedAt: DateTime.utc(2026),
+      ),
+    );
     item.status = ImportStatus.done;
   }
 }
@@ -277,6 +309,26 @@ Finder _playerActionWithTooltip(String message) => _inFullPlayer(
   ),
 );
 
+Future<void> _dragQueueRow(WidgetTester tester, int from, int to) async {
+  final sheet = find.byType(QueueSheet);
+  final handles = find.descendant(
+    of: sheet,
+    matching: find.byIcon(Icons.drag_indicator),
+  );
+  final rows = find.descendant(of: sheet, matching: find.byType(QueueRow));
+  final start = tester.getCenter(handles.at(from));
+  final target = tester.getRect(rows.at(to));
+  final gesture = await tester.startGesture(start);
+  await tester.pump();
+  final direction = to > from ? 1 : -1;
+  await gesture.moveBy(Offset(0, 20.0 * direction));
+  await tester.pump();
+  await gesture.moveTo(Offset(start.dx, target.center.dy - 5 * direction));
+  await tester.pump(const Duration(milliseconds: 300));
+  await gesture.up();
+  await tester.pumpAndSettle();
+}
+
 Future<void> _selectTrackAction(
   WidgetTester tester,
   String title,
@@ -293,12 +345,14 @@ Finder _metadataField(String label) => find.descendant(
   matching: find.byType(TextField),
 );
 
-final _themeDropdown = find.byKey(const ValueKey('settings-theme-mode'));
+final _themeSelector = find.byKey(const ValueKey('settings-theme-mode'));
 
 Future<void> _selectTheme(WidgetTester tester, String name) async {
-  await tester.tap(_themeDropdown);
-  await tester.pumpAndSettle();
-  await tester.tap(find.text(name).hitTestable().last);
+  await tester.tap(
+    find
+        .descendant(of: _themeSelector, matching: find.text(name))
+        .hitTestable(),
+  );
 }
 
 Future<void> _enterMetadata(
@@ -1470,6 +1524,42 @@ void main() {
     },
   );
 
+  testWidgets('queue rows can be reordered by dragging their handles', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final app = await _pumpApp(tester, [a, b, c]);
+    await app.player.playTrack(a, sourceQueue: [a, b, c], queueTitle: 'Tracks');
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+    expect(find.byIcon(Icons.drag_indicator), findsNothing);
+    final viewAll = find.text('View all');
+    await tester.ensureVisible(viewAll);
+    await tester.tap(viewAll);
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.drag_indicator), findsNWidgets(3));
+    await tester.tap(find.byTooltip('Reorder ${b.title}'));
+    await tester.pumpAndSettle();
+    expect(app.player.current, a);
+
+    await _dragQueueRow(tester, 0, 1);
+    expect(app.player.queue, [b, a, c]);
+    expect(app.player.current, a);
+    expect(app.player.currentIndex, 1);
+
+    await _dragQueueRow(tester, 1, 0);
+    expect(app.player.queue, [a, b, c]);
+    expect(app.player.currentIndex, 0);
+    expect(app.engine.sourceCalls, [a.filePath]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('full player paints a rounded progress track and focus tint', (
     tester,
   ) async {
@@ -2103,17 +2193,71 @@ void main() {
 
       await tester.tap(find.text('Choose files'));
       await tester.pump();
-      final actions = find.ancestor(
-        of: find.widgetWithText(FilledButton, 'Import 0 tracks'),
-        matching: find.byType(OverflowBar),
+      await tester.pump(const Duration(milliseconds: 200));
+      final bar = find.byKey(const ValueKey('import-action-bar'));
+      final material = tester.widget<Material>(bar);
+      final palette = tester.element(bar).palette;
+      final shape = material.shape! as RoundedRectangleBorder;
+      expect(material.color, palette.raised);
+      expect(material.clipBehavior, Clip.antiAlias);
+      expect(shape.borderRadius, AppRadius.standard);
+      expect(shape.side.color, palette.lineStrong);
+      final bounds = tester.getRect(bar);
+      expect(bounds.width, 720);
+      expect(bounds.center.dx, contentBounds.center.dx);
+      expect(bounds.left, greaterThanOrEqualTo(AppSpacing.m));
+      expect(1000 - bounds.right, greaterThanOrEqualTo(AppSpacing.m));
+      final actions = tester.getRect(
+        find.descendant(of: bar, matching: find.byType(OverflowBar)),
       );
-      final actionsBounds = tester.getRect(actions);
-      expect(actionsBounds.left, localCard.left);
-      expect(actionsBounds.right, localCard.right);
+      expect(actions.left - bounds.left, AppSpacing.m);
+      expect(bounds.right - actions.right, AppSpacing.m);
+      expect(
+        tester.getTopLeft(find.byType(AppBottomNav)).dy - bounds.bottom,
+        AppSpacing.s,
+      );
       importer.read.complete();
       await tester.pumpAndSettle();
+
+      final clear = find.text('Clear list');
+      await tester.ensureVisible(clear);
+      await tester.tap(clear);
+      await tester.pump();
+      expect(bar, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
     },
   );
+
+  testWidgets('import action bar floats above the mini player', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    late _FakeImport importer;
+    await _pumpApp(
+      tester,
+      [a],
+      fakeImport: true,
+      onImporter: (value) => importer = value,
+    );
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _nav(tester, 'Import');
+    await tester.tap(find.text('Choose files'));
+    importer.read.complete();
+    await tester.pumpAndSettle();
+
+    final bar = tester.getRect(find.byKey(const ValueKey('import-action-bar')));
+    final mini = tester.getRect(find.byKey(const ValueKey('mini-player')));
+    expect(
+      mini.top - bar.bottom,
+      moreOrLessEquals(AppSpacing.s + AppSpacing.xs),
+    );
+    expect(bar.center.dx, moreOrLessEquals(mini.center.dx));
+    expect(bar.width, mini.width);
+  });
 
   testWidgets('import waits for metadata, marks duplicates and accepts edits', (
     tester,
@@ -2174,17 +2318,183 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(editMetadata);
     await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, 'Title'),
-      'Fresh Edit',
-    );
+    expect(find.byType(EditTrackDetailsPage), findsOneWidget);
+    expect(find.byType(Dialog), findsNothing);
+    expect(find.byType(AppBottomNav), findsNothing);
+    expect(find.text('Cancel'), findsNothing);
+    expect(find.byKey(const ValueKey('edit-label-Title')), findsOneWidget);
+    expect(find.byKey(const ValueKey('edit-label-Year')), findsOneWidget);
+    expect(_metadataField('Year'), findsOneWidget);
+    expect(_metadataField('Track number'), findsOneWidget);
+
+    await _enterMetadata(tester, 'Title', 'Discarded edit');
+    expect(find.byTooltip('Clear Title'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close editor'));
+    await tester.pumpAndSettle();
+    expect(importer.picks.first.tags?.title, 'Fresh');
+
+    await tester.tap(editMetadata);
+    await tester.pumpAndSettle();
+    await _enterMetadata(tester, 'Title', 'Fresh Edit');
+    await _enterMetadata(tester, 'Year', '2024');
+    await _enterMetadata(tester, 'Track number', '3');
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
+    expect(importer.picks.first.tags?.year, 2024);
+    expect(importer.picks.first.tags?.trackNumber, 3);
+    expect(find.textContaining('Year: 2024'), findsOneWidget);
+    expect(find.textContaining('Track: 3'), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.tap(find.text('Import 1 track'));
     await tester.pumpAndSettle();
     expect(app.library.tracks.single.title, 'Fresh Edit');
+    expect(find.byKey(const ValueKey('import-action-bar')), findsNothing);
+    expect(find.text('PENDING FILES'), findsNothing);
+    expect(find.textContaining('Duplicate'), findsNothing);
     await _nav(tester, 'Tracks');
     expect(find.text('Fresh Edit'), findsOneWidget);
+  });
+
+  for (final succeeds in [true, false]) {
+    testWidgets(
+      'cancelling import keeps unstarted files when the current file ${succeeds ? 'succeeds' : 'fails'}',
+      (tester) async {
+        late _FakeImport importer;
+        await _pumpApp(
+          tester,
+          [],
+          fakeImport: true,
+          onImporter: (value) => importer = value,
+        );
+        final remaining = ImportFile('Remaining.wav', '/source/Remaining.wav');
+        importer.picks.add(remaining);
+        importer.read.complete();
+        final gate = importer.importGate = Completer<bool>();
+        await _nav(tester, 'Import');
+        await tester.tap(find.text('Choose files'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Import 2 tracks'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Cancel'));
+        gate.complete(succeeds);
+        await tester.pumpAndSettle();
+
+        expect(remaining.status, ImportStatus.ready);
+        expect(find.byKey(const ValueKey('import-action-bar')), findsOneWidget);
+        expect(
+          find.text(succeeds ? 'Import 1 track' : 'Import 2 tracks'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('This file could not be imported'),
+          succeeds ? findsNothing : findsOneWidget,
+        );
+      },
+    );
+  }
+
+  testWidgets('pending editor saves removal of a staged cover', (tester) async {
+    late _FakeImport importer;
+    final app = await _pumpApp(
+      tester,
+      [],
+      fakeImport: true,
+      onImporter: (value) => importer = value,
+    );
+    final item = importer.picks.first
+      ..art = (bytes: fixtureCover, extension: 'png');
+    importer.read.complete();
+    await _nav(tester, 'Import');
+    await tester.tap(find.text('Choose files'));
+    await tester.pumpAndSettle();
+    final edit = find.byTooltip('Edit metadata for Fresh.wav');
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+
+    final preview = find.byKey(const ValueKey('cover-preview'));
+    expect(tester.widget<Artwork>(preview).bytes, fixtureCover);
+    expect((importer.metadata as _FakeMetadata).coverCalls, 0);
+    await tester.tap(find.byTooltip('Remove cover'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Artwork>(preview).bytes, isNull);
+    expect(item.art?.bytes, fixtureCover);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(item.art, isNull);
+    expect(item.artCleared, isTrue);
+
+    await tester.tap(find.text('Import 1 track'));
+    await tester.pumpAndSettle();
+    expect(app.library.tracks.single.title, 'Fresh');
+  });
+
+  testWidgets('pending editor reads embedded art and saves a picked cover', (
+    tester,
+  ) async {
+    final originalPicker = FilePickerPlatform.instance;
+    final picker = _FakeCoverPicker()..cover = _PickedCover(fixtureCover);
+    FilePickerPlatform.instance = picker;
+    addTearDown(() => FilePickerPlatform.instance = originalPicker);
+
+    late _FakeImport importer;
+    await _pumpApp(
+      tester,
+      [],
+      fakeImport: true,
+      settingsStore: _MemorySettingsStore()..mode = ThemeMode.light,
+      onImporter: (value) => importer = value,
+    );
+    final metadata = importer.metadata as _FakeMetadata;
+    final coverRead = metadata.coverRead = Completer();
+    final item = importer.picks.first;
+    importer.read.complete();
+    await _nav(tester, 'Import');
+    await tester.tap(find.text('Choose files'));
+    await tester.pumpAndSettle();
+    final edit = find.byTooltip('Edit metadata for Fresh.wav');
+    await tester.ensureVisible(edit);
+    await tester.tap(edit);
+    await tester.pump();
+    expect(metadata.coverCalls, 1);
+    expect(edit, findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Import 1 track'),
+          )
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(edit);
+    await tester.pump();
+    expect(metadata.coverCalls, 1);
+    coverRead.complete((bytes: fixtureCover, extension: 'png'));
+    await tester.pumpAndSettle();
+
+    final preview = find.byKey(const ValueKey('cover-preview'));
+    expect(tester.widget<Artwork>(preview).bytes, fixtureCover);
+    await tester.tap(find.byTooltip('Remove cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(item.artCleared, isTrue);
+
+    await tester.tap(edit);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Artwork>(preview).bytes, isNull);
+    expect(metadata.coverCalls, 1);
+    final change = find.widgetWithText(OutlinedButton, 'Change cover');
+    await tester.runAsync(() async {
+      final onPressed = tester.widget<OutlinedButton>(change).onPressed!;
+      await (onPressed as Future<void> Function())();
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(item.art?.bytes, fixtureCover);
+    expect(item.art?.extension, 'png');
+    expect(item.artCleared, isFalse);
   });
 
   for (final (width, height) in [
@@ -2247,7 +2557,7 @@ void main() {
       await tester.pumpAndSettle();
       await _nav(tester, 'Import');
       await _nav(tester, 'Settings');
-      expect(_themeDropdown.hitTestable(), findsOneWidget);
+      expect(_themeSelector.hitTestable(), findsOneWidget);
       await _openPlayer(tester, track.title);
       expect(
         find.byKey(const ValueKey('full-player-progress')),
@@ -2606,8 +2916,10 @@ void main() {
     await _nav(tester, 'Settings');
     final page = find.byType(SettingsPage);
     ThemeData theme() => Theme.of(tester.element(page));
-    ThemeMode? selected() =>
-        tester.state<FormFieldState<ThemeMode>>(_themeDropdown).value;
+    ThemeMode selected() => tester
+        .widget<SegmentedButton<ThemeMode>>(_themeSelector)
+        .selected
+        .single;
 
     expect(selected(), ThemeMode.system);
     expect(theme().brightness, Brightness.dark);
@@ -2669,7 +2981,7 @@ void main() {
     expect(store.mode, ThemeMode.system);
   });
 
-  testWidgets('the theme dropdown is labeled and supports keyboard selection', (
+  testWidgets('the theme selector is labeled and supports keyboard selection', (
     tester,
   ) async {
     final semantics = tester.ensureSemantics();
@@ -2681,20 +2993,18 @@ void main() {
       expect(find.bySemanticsLabel(RegExp(r'\bTheme\b')), findsWidgets);
       expect(find.bySemanticsLabel(RegExp(r'\bSystem\b')), findsWidgets);
 
-      bool dropdownHasFocus() =>
+      bool selectorHasFocus() =>
           FocusManager.instance.primaryFocus?.context
-              ?.findAncestorWidgetOfExactType<DropdownButton<ThemeMode>>() !=
+              ?.findAncestorWidgetOfExactType<SegmentedButton<ThemeMode>>() !=
           null;
-      for (var i = 0; i < 6 && !dropdownHasFocus(); i++) {
+      for (var i = 0; i < 6 && !selectorHasFocus(); i++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pumpAndSettle();
       }
-      expect(dropdownHasFocus(), isTrue);
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      expect(selectorHasFocus(), isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
       await tester.pumpAndSettle();
-      expect(find.text('Dark').hitTestable(), findsOneWidget);
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
-      await tester.pumpAndSettle();
+      expect(selectorHasFocus(), isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(store.mode, ThemeMode.light);

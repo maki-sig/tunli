@@ -30,33 +30,31 @@ class SettingsPage extends StatelessWidget {
               alignment: Alignment.centerLeft,
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 440),
-                child: Semantics(
-                  label: 'Theme',
-                  child: DropdownButtonFormField<ThemeMode>(
-                    key: const ValueKey('settings-theme-mode'),
-                    initialValue: settings.themeMode,
-                    isExpanded: true,
-                    style: Theme.of(context).textTheme.bodyMedium,
-                    decoration: const InputDecoration(),
-                    dropdownColor: Theme.of(context).popupMenuTheme.color,
-                    borderRadius: AppRadius.standard,
-                    items: const [
-                      DropdownMenuItem(
-                        value: ThemeMode.system,
-                        child: Text('System'),
-                      ),
-                      DropdownMenuItem(
-                        value: ThemeMode.light,
-                        child: Text('Light'),
-                      ),
-                      DropdownMenuItem(
-                        value: ThemeMode.dark,
-                        child: Text('Dark'),
-                      ),
-                    ],
-                    onChanged: (mode) {
-                      if (mode != null) settings.setThemeMode(mode);
-                    },
+                child: SizedBox(
+                  width: double.infinity,
+                  child: Semantics(
+                    label: 'Theme',
+                    child: SegmentedButton<ThemeMode>(
+                      key: const ValueKey('settings-theme-mode'),
+                      showSelectedIcon: false,
+                      segments: const [
+                        ButtonSegment(
+                          value: ThemeMode.system,
+                          label: Text('System'),
+                        ),
+                        ButtonSegment(
+                          value: ThemeMode.light,
+                          label: Text('Light'),
+                        ),
+                        ButtonSegment(
+                          value: ThemeMode.dark,
+                          label: Text('Dark'),
+                        ),
+                      ],
+                      selected: {settings.themeMode},
+                      onSelectionChanged: (selection) =>
+                          settings.setThemeMode(selection.single),
+                    ),
                   ),
                 ),
               ),

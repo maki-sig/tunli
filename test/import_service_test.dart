@@ -80,6 +80,84 @@ void main() {
     expect(await source.exists(), isTrue);
   });
 
+  test('an explicitly removed pending cover is not restored', () async {
+    final source = await writeTestWave(
+      File(p.join(sandbox.path, 'Removed - Cover.wav')),
+      title: 'Removed',
+    );
+    final item = ImportFile(p.basename(source.path), source.path);
+    await importer.inspect(item);
+    expect(item.status, ImportStatus.ready);
+    expect(await importer.metadata.cover(source.path), isNotNull);
+    item.artCleared = true;
+    await importer.importOne(item);
+    final saved = (await store.load()).single;
+    expect(saved.artPath, isNull);
+  });
+
+  test('manual pending tag edits replace fields and keep duration', () {
+    const tags = TrackMetadata(
+      title: 'Title',
+      artist: 'Artist',
+      album: 'Album',
+      genre: 'Genre',
+      albumArtist: 'Album Artist',
+      duration: Duration(seconds: 2),
+      year: 1999,
+      trackNumber: 4,
+      labelsFromFilename: true,
+    );
+    final edited = tags.withDetails(
+      title: '',
+      artist: 'New Artist',
+      album: 'New Album',
+      genre: '',
+      year: null,
+      trackNumber: null,
+    );
+    expect(edited.title, 'Unknown title');
+    expect(edited.artist, 'New Artist');
+    expect(edited.album, 'New Album');
+    expect(edited.genre, 'Uncategorized');
+    expect(edited.year, isNull);
+    expect(edited.trackNumber, isNull);
+    expect(edited.albumArtist, 'Album Artist');
+    expect(edited.duration, const Duration(seconds: 2));
+    expect(edited.labelsFromFilename, isFalse);
+  });
+
+  test('pending metadata and picked cover persist through import', () async {
+    final source = await writeTestWave(
+      File(p.join(sandbox.path, 'Title - Artist.wav')),
+    );
+    final item = ImportFile(p.basename(source.path), source.path);
+    await importer.inspect(item);
+    item.tags = item.tags!.withDetails(
+      title: 'New Title',
+      artist: 'New Artist',
+      album: 'New Album',
+      genre: 'Jazz',
+      year: 2024,
+      trackNumber: 3,
+    );
+    item.art = (bytes: fixtureCover, extension: 'png');
+    await importer.importOne(item);
+
+    final track = (await store.load()).single;
+    expect(track.title, 'New Title');
+    expect(track.artist, 'New Artist');
+    expect(track.album, 'New Album');
+    expect(track.genre, 'Jazz');
+    expect(track.year, 2024);
+    expect(track.trackNumber, 3);
+    expect(track.labelsFromFilename, isFalse);
+    expect(await File(track.artPath!).readAsBytes(), fixtureCover);
+    expect(
+      await File(track.filePath).readAsBytes(),
+      await source.readAsBytes(),
+    );
+  });
+
   test(
     'YouTube stages metadata and art, then imports and dedupes by video ID',
     () async {

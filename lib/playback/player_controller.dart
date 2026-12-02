@@ -71,6 +71,10 @@ class PlayerController extends ChangeNotifier {
   List<Track> get baseQueue => List.unmodifiable(
     _baseQueue.map((item) => library.byId(item.id) ?? item),
   );
+
+  /// Stable identity for this queue row, even when a track appears twice.
+  Object queueEntryIdentity(int index) => _queue[index];
+
   int get currentIndex => _index;
   Duration get position => _position.value;
   Listenable get positionChanges => _position;
@@ -142,6 +146,7 @@ class PlayerController extends ChangeNotifier {
   }) => _run(() async {
     final entries = sourceQueue
         .where((item) => library.byId(item.id) != null)
+        .map((item) => item.copyWith())
         .toList();
     final index = entries.indexWhere((item) => item.id == track.id);
     if (index < 0) return;
@@ -398,6 +403,30 @@ class PlayerController extends ChangeNotifier {
       } else {
         _index = playingEntry == null ? -1 : _queue.indexOf(playingEntry);
       }
+      _publish();
+      await flush();
+    });
+  }
+
+  /// Moves a queue entry to its final position after removal.
+  Future<void> reorderQueue(int from, int to) {
+    if (from < 0 || from >= _queue.length) return Future.value();
+    final entry = _queue[from];
+    return _run(() async {
+      final index = _queue.indexOf(entry);
+      if (index < 0) return;
+      final target = to.clamp(0, _queue.length - 1);
+      if (index == target) return;
+
+      final playingEntry = _entry;
+      _queue.removeAt(index);
+      _queue.insert(target, entry);
+
+      if (!_shuffle && _baseQueue.remove(entry)) {
+        _baseQueue.insert(target.clamp(0, _baseQueue.length), entry);
+      }
+
+      _index = playingEntry == null ? -1 : _queue.indexOf(playingEntry);
       _publish();
       await flush();
     });

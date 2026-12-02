@@ -151,6 +151,63 @@ void main() {
   );
 
   test(
+    'queue reordering preserves position and persists the active index',
+    () async {
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      await player.seek(const Duration(seconds: 20));
+
+      await player.reorderQueue(2, 0);
+      expect(player.queue, [c, a, b]);
+      expect(player.baseQueue, [c, a, b]);
+      expect(player.current, a);
+      expect(player.currentIndex, 1);
+
+      await player.reorderQueue(1, 2);
+      expect(player.queue, [c, b, a]);
+      expect(player.currentIndex, 2);
+      expect(player.isPlaying, isTrue);
+      expect(player.position, const Duration(seconds: 20));
+      expect(engine.sourceCalls, [a.filePath]);
+      expect(store.snapshot?.queue, ['c', 'b', 'a']);
+      expect(store.snapshot?.baseQueue, ['c', 'b', 'a']);
+      expect(store.snapshot?.currentIndex, 2);
+    },
+  );
+
+  test(
+    'reordering duplicates follows the identity of the playing copy',
+    () async {
+      await player.playTrack(a, sourceQueue: [a, b], queueTitle: 'Tracks');
+      await player.playNext(b);
+      await player.jump(2);
+      final playing = player.queueEntryIdentity(2);
+      final other = player.queueEntryIdentity(1);
+
+      await player.reorderQueue(2, 0);
+      expect(player.queue, [b, a, b]);
+      expect(player.baseQueue, [b, a, b]);
+      expect(player.currentIndex, 0);
+      expect(player.queueEntryIdentity(0), same(playing));
+      expect(player.queueEntryIdentity(2), same(other));
+      expect(engine.sourceCalls, [a.filePath, b.filePath]);
+    },
+  );
+
+  test('shuffle reorders the active queue and restores source order', () async {
+    await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+    await player.toggleShuffle();
+    final source = player.baseQueue;
+
+    await player.reorderQueue(0, 2);
+    expect(player.queue.last, a);
+    expect(player.baseQueue, source);
+
+    await player.toggleShuffle();
+    expect(player.queue, source);
+    expect(player.current, a);
+  });
+
+  test(
     'queue actions prepare a paused track when the player is empty',
     () async {
       await player.addToQueue(a);

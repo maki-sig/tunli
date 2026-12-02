@@ -38,6 +38,24 @@ class TrackMetadata {
     labelsFromFilename: labelsFromFilename,
   );
 
+  TrackMetadata withDetails({
+    required String title,
+    required String artist,
+    required String album,
+    required String genre,
+    required int? year,
+    required int? trackNumber,
+  }) => TrackMetadata(
+    title: _nonEmpty(title) ?? 'Unknown title',
+    artist: _nonEmpty(artist) ?? 'Unknown artist',
+    album: _nonEmpty(album) ?? 'Unknown album',
+    genre: _nonEmpty(genre) ?? 'Uncategorized',
+    albumArtist: albumArtist,
+    duration: duration,
+    trackNumber: trackNumber,
+    year: year,
+  );
+
   TrackMetadata withLabels(
     String title,
     String artist,

@@ -7,11 +7,11 @@ import '../core/constants.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../data/import_service.dart';
-import '../data/metadata_service.dart';
 import '../data/youtube_downloader.dart';
 import '../state/library_controller.dart';
 import '../widgets/artwork.dart';
 import '../widgets/section_header.dart';
+import 'edit_track_details_page.dart';
 
 class ImportPage extends StatefulWidget {
   const ImportPage({super.key});
@@ -31,10 +31,12 @@ class _ImportPageState extends State<ImportPage> {
   bool _reading = false, _importing = false, _removing = false, _cancel = false;
   int _processed = 0, _total = 0;
   bool _downloading = false;
+  bool _editing = false;
   String? _ytError;
   YouTubeDownloadProgress? _ytProgress;
 
-  bool get _busy => _reading || _importing || _removing || _downloading;
+  bool get _busy =>
+      _reading || _importing || _removing || _downloading || _editing;
 
   String get _ytLabel {
     final fraction = _ytProgress?.fraction;
@@ -194,10 +196,25 @@ class _ImportPageState extends State<ImportPage> {
       setState(() => _processed++);
     }
     if (!mounted) return;
+    final imported = importer.library.tracks
+        .map((track) => track.sourceFingerprint)
+        .toSet();
+    final cleared = <ImportFile>{};
     setState(() {
       _importing = false;
       importer.markDuplicates(_files);
+      for (final file in _files) {
+        if (file.status == ImportStatus.done ||
+            (file.status == ImportStatus.duplicate &&
+                imported.contains(file.fingerprint))) {
+          cleared.add(file);
+        }
+      }
+      _files.removeWhere(cleared.contains);
     });
+    for (final file in cleared) {
+      unawaited(file.release());
+    }
   }
 
   void _remove(ImportFile file) {
@@ -216,12 +233,54 @@ class _ImportPageState extends State<ImportPage> {
   }
 
   Future<void> _edit(ImportFile file) async {
-    final updated = await showDialog<TrackMetadata>(
-      context: context,
-      animationStyle: modalAnimation(context),
-      builder: (context) => _EditMetadataDialog(tags: file.tags!),
-    );
-    if (mounted && updated != null) setState(() => file.tags = updated);
+    if (_busy || file.status != ImportStatus.ready) return;
+    final importer = _importer!;
+    setState(() => _editing = true);
+    try {
+      var art = file.art;
+      final path = file.path;
+      if (art == null && !file.artCleared && path != null) {
+        try {
+          art = await importer.metadata.cover(path);
+        } catch (_) {
+          // Cover art is optional when opening the editor.
+        }
+        if (art != null) file.art = art;
+      }
+      if (!mounted || file.status != ImportStatus.ready) return;
+      final tags = file.tags!;
+      await openTrackDetailsEditor(
+        context,
+        TrackDetailsDraft(
+          title: tags.title,
+          artist: tags.artist,
+          album: tags.album,
+          genre: tags.genre,
+          year: tags.year,
+          trackNumber: tags.trackNumber,
+          artBytes: art?.bytes,
+        ),
+        onSave: (edit) async {
+          file.tags = tags.withDetails(
+            title: edit.title,
+            artist: edit.artist,
+            album: edit.album,
+            genre: edit.genre,
+            year: edit.year,
+            trackNumber: edit.trackNumber,
+          );
+          if (edit.newArtBytes case final bytes?) {
+            file.art = (bytes: bytes, extension: edit.newArtExtension!);
+            file.artCleared = false;
+          } else if (edit.removeArt) {
+            file.art = null;
+            file.artCleared = true;
+          }
+        },
+      );
+    } finally {
+      if (mounted) setState(() => _editing = false);
+    }
   }
 
   Future<void> _removeAll() async {
@@ -346,8 +405,7 @@ class _ImportPageState extends State<ImportPage> {
                             child: _PendingFile(
                               file: file,
                               onRemove: _busy ? null : () => _remove(file),
-                              onEdit:
-                                  !_busy && file.status == ImportStatus.ready
+                              onEdit: file.status == ImportStatus.ready
                                   ? () => _edit(file)
                                   : null,
                             ),
@@ -366,7 +424,7 @@ class _ImportPageState extends State<ImportPage> {
             ),
           ),
         ),
-        if (_files.isNotEmpty) _actionBar(ready, bytes),
+        _actionBar(ready, bytes),
       ],
     );
   }
@@ -512,61 +570,96 @@ class _ImportPageState extends State<ImportPage> {
     );
   }
 
-  Widget _actionBar(int ready, int bytes) => Material(
-    color: context.palette.surface,
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const Divider(),
-        if (_importing)
-          LinearProgressIndicator(
-            value: _total == 0 ? 0 : _processed / _total,
-            semanticsLabel: 'Import progress',
-          ),
-        Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: _contentWidth),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.edge,
-                vertical: AppSpacing.m,
+  Widget _actionBar(int ready, int bytes) {
+    final duration = MediaQuery.disableAnimationsOf(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 180);
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: Curves.easeOut,
+      switchOutCurve: Curves.easeIn,
+      transitionBuilder: (child, animation) => SizeTransition(
+        sizeFactor: animation,
+        alignment: Alignment.bottomCenter,
+        child: child,
+      ),
+      child: _files.isEmpty
+          ? const SizedBox.shrink()
+          : Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.m,
+                AppSpacing.xs,
+                AppSpacing.m,
+                AppSpacing.s,
               ),
-              child: OverflowBar(
-                alignment: MainAxisAlignment.spaceBetween,
-                overflowAlignment: OverflowBarAlignment.start,
-                spacing: AppSpacing.s,
-                overflowSpacing: AppSpacing.xs,
-                children: [
-                  Text(
-                    _importing
-                        ? (_cancel
-                              ? 'Finishing current file…'
-                              : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
-                        : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
-                    style: context.metaText.copyWith(
-                      fontFeatures: tabularFigures,
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: _contentWidth),
+                  child: Material(
+                    key: const ValueKey('import-action-bar'),
+                    color: context.palette.raised,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: AppRadius.standard,
+                      side: BorderSide(color: context.palette.lineStrong),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_importing)
+                          LinearProgressIndicator(
+                            value: _total == 0 ? 0 : _processed / _total,
+                            semanticsLabel: 'Import progress',
+                          ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.m,
+                            vertical: AppSpacing.s,
+                          ),
+                          child: OverflowBar(
+                            alignment: MainAxisAlignment.spaceBetween,
+                            overflowAlignment: OverflowBarAlignment.start,
+                            spacing: AppSpacing.s,
+                            overflowSpacing: AppSpacing.xs,
+                            children: [
+                              Text(
+                                _importing
+                                    ? (_cancel
+                                          ? 'Finishing current file…'
+                                          : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
+                                    : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
+                                style: context.metaText.copyWith(
+                                  fontFeatures: tabularFigures,
+                                ),
+                              ),
+                              if (_importing)
+                                OutlinedButton(
+                                  onPressed: _cancel
+                                      ? null
+                                      : () => setState(() => _cancel = true),
+                                  child: const Text('Cancel'),
+                                )
+                              else
+                                FilledButton(
+                                  onPressed: _busy || ready == 0
+                                      ? null
+                                      : _import,
+                                  child: Text(
+                                    'Import ${countLabel(ready, 'track')}',
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                  if (_importing)
-                    OutlinedButton(
-                      onPressed: _cancel
-                          ? null
-                          : () => setState(() => _cancel = true),
-                      child: const Text('Cancel'),
-                    )
-                  else
-                    FilledButton(
-                      onPressed: _busy || ready == 0 ? null : _import,
-                      child: Text('Import ${countLabel(ready, 'track')}'),
-                    ),
-                ],
+                ),
               ),
             ),
-          ),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }
 
 class _PendingFile extends StatelessWidget {
@@ -614,8 +707,15 @@ class _PendingFile extends StatelessWidget {
           ),
           if (tags != null) ...[
             Text(
-              'Title: ${tags.title} · Artist: ${tags.artist} · '
-              'Album: ${tags.album} · Genre: ${tags.genre}${tags.duration == Duration.zero ? '' : ' · ${clockTime(tags.duration)}'}',
+              [
+                'Title: ${tags.title}',
+                'Artist: ${tags.artist}',
+                'Album: ${tags.album}',
+                'Genre: ${tags.genre}',
+                if (tags.year != null) 'Year: ${tags.year}',
+                if (tags.trackNumber != null) 'Track: ${tags.trackNumber}',
+                if (tags.duration != Duration.zero) clockTime(tags.duration),
+              ].join(' \u00b7 '),
               style: context.metaText,
             ),
             const SizedBox(height: AppSpacing.xs),
@@ -636,68 +736,4 @@ class _PendingFile extends StatelessWidget {
       ),
     );
   }
-}
-
-class _EditMetadataDialog extends StatefulWidget {
-  const _EditMetadataDialog({required this.tags});
-
-  final TrackMetadata tags;
-
-  @override
-  State<_EditMetadataDialog> createState() => _EditMetadataDialogState();
-}
-
-class _EditMetadataDialogState extends State<_EditMetadataDialog> {
-  late final _fields = {
-    'Title': TextEditingController(text: widget.tags.title),
-    'Artist': TextEditingController(text: widget.tags.artist),
-    'Album': TextEditingController(text: widget.tags.album),
-    'Genre': TextEditingController(text: widget.tags.genre),
-  };
-
-  @override
-  void dispose() {
-    for (final controller in _fields.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Edit metadata'),
-    titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-    contentPadding: const EdgeInsets.fromLTRB(20, 16, 20, 8),
-    actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-    scrollable: true,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        for (final field in _fields.entries)
-          Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.m),
-            child: TextField(
-              controller: field.value,
-              decoration: InputDecoration(labelText: field.key),
-            ),
-          ),
-      ],
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
-      FilledButton(
-        onPressed: () {
-          final values = _fields.values.map((field) => field.text).toList();
-          Navigator.pop(
-            context,
-            widget.tags.withLabels(values[0], values[1], values[2], values[3]),
-          );
-        },
-        child: const Text('Save'),
-      ),
-    ],
-  );
 }
