@@ -8,7 +8,9 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../data/import_service.dart';
 import '../data/metadata_service.dart';
+import '../data/youtube_downloader.dart';
 import '../state/library_controller.dart';
+import '../widgets/artwork.dart';
 import '../widgets/section_header.dart';
 
 class ImportPage extends StatefulWidget {
@@ -19,13 +21,32 @@ class ImportPage extends StatefulWidget {
 }
 
 class _ImportPageState extends State<ImportPage> {
+  static const _contentWidth = 720.0;
+
   final _files = <ImportFile>[];
+  final _ytUrl = TextEditingController();
   ImportService? _importer;
   Object? _storageSnapshot;
   Future<int>? _storage;
   bool _reading = false, _importing = false, _removing = false, _cancel = false;
   int _processed = 0, _total = 0;
-  bool get _busy => _reading || _importing || _removing;
+  bool _downloading = false;
+  String? _ytError;
+  YouTubeDownloadProgress? _ytProgress;
+
+  bool get _busy => _reading || _importing || _removing || _downloading;
+
+  String get _ytLabel {
+    final fraction = _ytProgress?.fraction;
+    return switch (_ytProgress?.phase) {
+      null => '',
+      YouTubeDownloadPhase.converting => 'Converting link...',
+      YouTubeDownloadPhase.downloading =>
+        fraction == null
+            ? 'Downloading audio...'
+            : 'Downloading ${(fraction * 100).round()}%',
+    };
+  }
 
   @override
   void didChangeDependencies() {
@@ -74,6 +95,75 @@ class _ImportPageState extends State<ImportPage> {
       );
     } finally {
       if (mounted) setState(() => _reading = false);
+    }
+  }
+
+  Future<void> _download() async {
+    if (_busy) return;
+    final importer = _importer!;
+    final url = _ytUrl.text.trim();
+    if (!YouTubeDownloader.isYouTubeUrl(url)) {
+      setState(
+        () => _ytError =
+            'Enter a YouTube link, for example https://youtube.com/watch?v=...',
+      );
+      return;
+    }
+
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _downloading = true;
+      _ytError = null;
+      _ytProgress = const YouTubeDownloadProgress(
+        YouTubeDownloadPhase.converting,
+      );
+    });
+    try {
+      final item = await importer.downloadYouTube(
+        url,
+        onProgress: (progress) {
+          if (!mounted ||
+              (progress.phase == _ytProgress?.phase &&
+                  progress.fraction == _ytProgress?.fraction)) {
+            return;
+          }
+          setState(() => _ytProgress = progress);
+        },
+      );
+      if (!mounted) {
+        await item.release();
+        return;
+      }
+      if (_files.any((file) => file.fingerprint == item.fingerprint)) {
+        await item.release();
+        if (mounted) {
+          setState(
+            () => _ytError = 'This video is already in the pending list.',
+          );
+        }
+        return;
+      }
+      setState(() {
+        _files.add(item);
+        importer.markDuplicates(_files);
+        _ytUrl.clear();
+      });
+    } on YouTubeDownloadException catch (error) {
+      if (mounted) setState(() => _ytError = error.message);
+    } catch (_) {
+      if (mounted) {
+        setState(
+          () => _ytError =
+              'The download failed. Check your connection and try again.',
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _downloading = false;
+          _ytProgress = null;
+        });
+      }
     }
   }
 
@@ -169,6 +259,7 @@ class _ImportPageState extends State<ImportPage> {
 
   @override
   void dispose() {
+    _ytUrl.dispose();
     _importer?.library.removeListener(_libraryChanged);
     for (final file in _files) {
       if (file.status != ImportStatus.reading &&
@@ -182,7 +273,6 @@ class _ImportPageState extends State<ImportPage> {
   @override
   Widget build(BuildContext context) {
     final importer = AppScope.of(context).importer;
-    final library = importer.library;
     final ready = _files
         .where((file) => file.status == ImportStatus.ready)
         .length;
@@ -191,221 +281,292 @@ class _ImportPageState extends State<ImportPage> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Expanded(
-          child: CustomScrollView(
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.edge,
-                  AppSpacing.edge,
-                  AppSpacing.edge,
-                  0,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Semantics(
-                        header: true,
-                        child: const Text('Import', style: pageTitle),
+          child: Center(
+            child: ConstrainedBox(
+              key: const ValueKey('import-content'),
+              constraints: const BoxConstraints(maxWidth: _contentWidth),
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.edge,
+                        AppSpacing.edge,
+                        AppSpacing.edge,
+                        0,
                       ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Text(
-                        'Files stay on this device.',
-                        style: context.metaText,
-                      ),
-                      const SizedBox(height: AppSpacing.l),
-                      Wrap(
-                        spacing: AppSpacing.s,
-                        runSpacing: AppSpacing.s,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          FilledButton(
-                            onPressed: _busy
-                                ? null
-                                : () => _pick(folder: false),
-                            child: const Text('Choose files'),
+                          Semantics(
+                            header: true,
+                            child: const Text('Import', style: pageTitle),
                           ),
-                          if (importer.supportsFolders)
-                            OutlinedButton(
-                              onPressed: _busy
-                                  ? null
-                                  : () => _pick(folder: true),
-                              child: const Text('Choose folder'),
-                            ),
+                          const SizedBox(height: AppSpacing.xs),
+                          Text(
+                            'Files stay on this device.',
+                            style: context.metaText,
+                          ),
                         ],
                       ),
-                    ],
-                  ),
-                ),
-              ),
-              if (_reading)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.symmetric(
-                      horizontal: AppSpacing.edge,
-                      vertical: AppSpacing.s,
-                    ),
-                    child: LinearProgressIndicator(
-                      semanticsLabel: 'Reading files',
                     ),
                   ),
-                ),
-              if (_files.isEmpty)
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.edge,
-                      AppSpacing.s,
-                      AppSpacing.edge,
-                      AppSpacing.xxl,
-                    ),
-                    child: Text(
-                      'MP3, M4A/AAC, WAV, FLAC, OGG/Opus',
-                      style: context.metaText,
-                    ),
+                  _sectionHeader('From this device'),
+                  SliverToBoxAdapter(
+                    child: _localCard(importer.supportsFolders),
                   ),
-                )
-              else ...[
-                SliverToBoxAdapter(
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.m),
-                    child: SectionHeader(
+                  _sectionHeader('Download from YT URL'),
+                  SliverToBoxAdapter(child: _urlCard()),
+                  if (_files.isNotEmpty) ...[
+                    _sectionHeader(
                       'Pending files',
                       trailing: TextButton(
                         onPressed: _busy ? null : _clear,
                         child: const Text('Clear list'),
                       ),
                     ),
+                    SliverList.builder(
+                      itemCount: _files.length,
+                      itemBuilder: (context, index) {
+                        final file = _files[index];
+                        return Padding(
+                          key: ObjectKey(file),
+                          padding: const EdgeInsets.fromLTRB(
+                            AppSpacing.edge,
+                            0,
+                            AppSpacing.edge,
+                            AppSpacing.s,
+                          ),
+                          child: Card(
+                            margin: EdgeInsets.zero,
+                            child: _PendingFile(
+                              file: file,
+                              onRemove: _busy ? null : () => _remove(file),
+                              onEdit:
+                                  !_busy && file.status == ImportStatus.ready
+                                  ? () => _edit(file)
+                                  : null,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ],
+                  _sectionHeader('Storage'),
+                  SliverToBoxAdapter(child: _storageCard(importer.library)),
+                  const SliverToBoxAdapter(
+                    child: SizedBox(height: AppSpacing.xl),
                   ),
-                ),
-                SliverList.builder(
-                  itemCount: _files.length,
-                  itemBuilder: (context, index) {
-                    final file = _files[index];
-                    return _PendingFile(
-                      key: ObjectKey(file),
-                      file: file,
-                      onRemove: _busy ? null : () => _remove(file),
-                      onEdit: !_busy && file.status == ImportStatus.ready
-                          ? () => _edit(file)
-                          : null,
-                    );
-                  },
-                ),
-                const SliverToBoxAdapter(
-                  child: SizedBox(height: AppSpacing.xl),
-                ),
-              ],
-              SliverToBoxAdapter(child: _storageSection(library)),
-            ],
-          ),
-        ),
-        if (_files.isNotEmpty)
-          Material(
-            color: context.palette.surface,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                const Divider(),
-                if (_importing)
-                  LinearProgressIndicator(
-                    value: _total == 0 ? 0 : _processed / _total,
-                    semanticsLabel: 'Import progress',
-                  ),
-                Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.edge,
-                    vertical: AppSpacing.s,
-                  ),
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.spaceBetween,
-                    overflowAlignment: OverflowBarAlignment.start,
-                    spacing: AppSpacing.s,
-                    overflowSpacing: AppSpacing.xs,
-                    children: [
-                      Text(
-                        _importing
-                            ? (_cancel
-                                  ? 'Finishing current file…'
-                                  : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
-                            : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
-                        style: context.metaText.copyWith(
-                          fontFeatures: tabularFigures,
-                        ),
-                      ),
-                      if (_importing)
-                        OutlinedButton(
-                          onPressed: _cancel
-                              ? null
-                              : () => setState(() => _cancel = true),
-                          child: const Text('Cancel'),
-                        )
-                      else
-                        FilledButton(
-                          onPressed: _busy || ready == 0 ? null : _import,
-                          child: Text('Import ${countLabel(ready, 'track')}'),
-                        ),
-                    ],
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
+        ),
+        if (_files.isNotEmpty) _actionBar(ready, bytes),
       ],
     );
   }
 
-  Widget _storageSection(LibraryController library) {
+  Widget _sectionHeader(String label, {Widget? trailing}) => SliverToBoxAdapter(
+    child: Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.xl, bottom: AppSpacing.xs),
+      child: SectionHeader(label, trailing: trailing),
+    ),
+  );
+
+  Widget _card(Widget child, {Key? key}) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.edge),
+    child: Card(
+      key: key,
+      margin: EdgeInsets.zero,
+      child: Padding(padding: const EdgeInsets.all(AppSpacing.l), child: child),
+    ),
+  );
+
+  Widget _localCard(bool supportsFolders) => _card(
+    key: const ValueKey('import-local-card'),
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('MP3, M4A/AAC, WAV, FLAC, OGG/Opus', style: context.metaText),
+        const SizedBox(height: AppSpacing.m),
+        Wrap(
+          spacing: AppSpacing.s,
+          runSpacing: AppSpacing.s,
+          children: [
+            FilledButton(
+              onPressed: _busy ? null : () => _pick(folder: false),
+              child: const Text('Choose files'),
+            ),
+            if (supportsFolders)
+              OutlinedButton(
+                onPressed: _busy ? null : () => _pick(folder: true),
+                child: const Text('Choose folder'),
+              ),
+          ],
+        ),
+        if (_reading) ...[
+          const SizedBox(height: AppSpacing.m),
+          const LinearProgressIndicator(semanticsLabel: 'Reading files'),
+        ],
+      ],
+    ),
+  );
+
+  Widget _urlCard() => _card(
+    key: const ValueKey('import-url-card'),
+    Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                container: true,
+                label: 'YouTube URL',
+                child: TextField(
+                  key: const ValueKey('yt-url-field'),
+                  controller: _ytUrl,
+                  readOnly: _downloading,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.done,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  onTapOutside: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
+                  onChanged: (_) {
+                    if (_ytError != null) setState(() => _ytError = null);
+                  },
+                  onSubmitted: (_) => _download(),
+                  decoration: searchFieldDecoration.copyWith(
+                    hintText: 'Paste a YouTube URL',
+                    prefixIcon: const Icon(Icons.link, size: 18),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.s),
+            IconButton(
+              key: const ValueKey('yt-download-button'),
+              tooltip: 'Download audio',
+              style: context.palette.searchActionStyle,
+              onPressed: _busy ? null : _download,
+              icon: const Icon(Icons.download_rounded, size: 21),
+            ),
+          ],
+        ),
+        if (_downloading) ...[
+          const SizedBox(height: AppSpacing.m),
+          LinearProgressIndicator(
+            key: const ValueKey('yt-download-progress'),
+            value: _ytProgress?.fraction,
+            semanticsLabel: _ytLabel,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          ExcludeSemantics(child: Text(_ytLabel, style: context.metaText)),
+        ],
+        if (_ytError case final error?) ...[
+          const SizedBox(height: AppSpacing.s),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              error,
+              key: const ValueKey('yt-download-error'),
+              style: context.metaText.copyWith(color: context.palette.error),
+            ),
+          ),
+        ],
+      ],
+    ),
+  );
+
+  Widget _storageCard(LibraryController library) {
     if (!identical(library.tracks, _storageSnapshot)) {
       _storageSnapshot = library.tracks;
       _storage = library.storageUsage();
     }
-    return Column(
+    return _card(
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: AppSpacing.m,
+        children: [
+          FutureBuilder<int>(
+            future: _storage,
+            builder: (context, snapshot) => Text(
+              '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
+              style: context.metaText.copyWith(fontFeatures: tabularFigures),
+            ),
+          ),
+          TextButton(
+            onPressed: _busy || library.tracks.isEmpty ? null : _removeAll,
+            style: TextButton.styleFrom(foregroundColor: context.palette.muted),
+            child: const Text('Remove all'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionBar(int ready, int bytes) => Material(
+    color: context.palette.surface,
+    child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const SectionHeader('Storage'),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.edge,
-            AppSpacing.s,
-            AppSpacing.edge,
-            AppSpacing.xl,
+        const Divider(),
+        if (_importing)
+          LinearProgressIndicator(
+            value: _total == 0 ? 0 : _processed / _total,
+            semanticsLabel: 'Import progress',
           ),
-          child: Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: AppSpacing.m,
-            children: [
-              FutureBuilder<int>(
-                future: _storage,
-                builder: (context, snapshot) => Text(
-                  '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
-                  style: context.metaText.copyWith(
-                    fontFeatures: tabularFigures,
+        Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: _contentWidth),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.edge,
+                vertical: AppSpacing.m,
+              ),
+              child: OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                spacing: AppSpacing.s,
+                overflowSpacing: AppSpacing.xs,
+                children: [
+                  Text(
+                    _importing
+                        ? (_cancel
+                              ? 'Finishing current file…'
+                              : 'Importing ${(_processed + 1).clamp(1, _total)} of $_total…')
+                        : '${countLabel(_files.length, 'file')} · ${fileSizeLabel(bytes)}',
+                    style: context.metaText.copyWith(
+                      fontFeatures: tabularFigures,
+                    ),
                   ),
-                ),
+                  if (_importing)
+                    OutlinedButton(
+                      onPressed: _cancel
+                          ? null
+                          : () => setState(() => _cancel = true),
+                      child: const Text('Cancel'),
+                    )
+                  else
+                    FilledButton(
+                      onPressed: _busy || ready == 0 ? null : _import,
+                      child: Text('Import ${countLabel(ready, 'track')}'),
+                    ),
+                ],
               ),
-              TextButton(
-                onPressed: _busy || library.tracks.isEmpty ? null : _removeAll,
-                style: TextButton.styleFrom(
-                  foregroundColor: context.palette.muted,
-                ),
-                child: const Text('Remove all'),
-              ),
-            ],
+            ),
           ),
         ),
       ],
-    );
-  }
+    ),
+  );
 }
 
 class _PendingFile extends StatelessWidget {
-  const _PendingFile({
-    super.key,
-    required this.file,
-    this.onRemove,
-    this.onEdit,
-  });
+  const _PendingFile({required this.file, this.onRemove, this.onEdit});
 
   final ImportFile file;
   final VoidCallback? onRemove, onEdit;
@@ -414,17 +575,16 @@ class _PendingFile extends StatelessWidget {
   Widget build(BuildContext context) {
     final tags = file.tags;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
-        AppSpacing.edge,
-        AppSpacing.s,
-        AppSpacing.m,
-        AppSpacing.s,
-      ),
+      padding: const EdgeInsets.all(AppSpacing.m),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
+              if (file.art case final cover?) ...[
+                Artwork(label: file.name, size: 40, bytes: cover.bytes),
+                const SizedBox(width: AppSpacing.s),
+              ],
               Expanded(
                 child: Text(
                   file.name,

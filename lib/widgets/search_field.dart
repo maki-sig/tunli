@@ -47,19 +47,7 @@ class _SearchFieldState extends State<SearchField> {
           controller: widget.controller,
           onChanged: widget.onChanged,
           textInputAction: TextInputAction.search,
-          decoration: InputDecoration(
-            constraints: const BoxConstraints.tightFor(height: controlHeight),
-            contentPadding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.m,
-            ),
-            prefixIconConstraints: const BoxConstraints.tightFor(
-              width: controlHeight,
-              height: controlHeight,
-            ),
-            suffixIconConstraints: const BoxConstraints.tightFor(
-              width: controlHeight,
-              height: controlHeight,
-            ),
+          decoration: searchFieldDecoration.copyWith(
             prefixIcon: const Icon(Icons.search, size: 18),
             suffixIcon: _focus.hasFocus
                 ? IconButton(

@@ -19,6 +19,7 @@ import 'package:tunli/data/import_service.dart';
 import 'package:tunli/data/library_store.dart';
 import 'package:tunli/data/metadata_service.dart';
 import 'package:tunli/data/settings_store.dart';
+import 'package:tunli/data/youtube_downloader.dart';
 import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/models/track.dart';
 import 'package:tunli/playback/player_controller.dart';
@@ -110,6 +111,40 @@ class _FakeImport extends ImportService {
       genre: 'Jazz',
     );
     item.status = ImportStatus.ready;
+  }
+
+  Completer<void>? conversionGate, downloadGate;
+  YouTubeDownloadException? downloadError;
+  int downloadCalls = 0;
+
+  @override
+  Future<ImportFile> downloadYouTube(
+    String url, {
+    void Function(YouTubeDownloadProgress)? onProgress,
+  }) async {
+    downloadCalls++;
+    onProgress?.call(
+      const YouTubeDownloadProgress(YouTubeDownloadPhase.converting),
+    );
+    await conversionGate?.future;
+    if (downloadError case final error?) throw error;
+    onProgress?.call(
+      const YouTubeDownloadProgress(YouTubeDownloadPhase.downloading, 0.5),
+    );
+    await downloadGate?.future;
+    return ImportFile(
+        'Fresh - Download.mp3',
+        '/download/Fresh - Download.mp3',
+        fingerprintOverride: 'yt:fresh',
+      )
+      ..size = 100
+      ..tags = const TrackMetadata(
+        title: 'Fresh',
+        artist: 'Download',
+        album: 'YouTube',
+        genre: 'Uncategorized',
+      )
+      ..status = ImportStatus.ready;
   }
 
   @override
@@ -1789,6 +1824,288 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Import shows a blank YouTube URL field', (tester) async {
+    final app = await _pumpApp(tester, []);
+    await _nav(tester, 'Import');
+
+    final heading = find.text('DOWNLOAD FROM YT URL');
+    final field = find.byKey(const ValueKey('yt-url-field'));
+    expect(heading, findsOneWidget);
+    expect(field.hitTestable(), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(find.semantics.byLabel(RegExp(r'^YouTube URL\b')), findsOne);
+    } finally {
+      semantics.dispose();
+    }
+    expect(
+      tester.getTopLeft(field).dy,
+      greaterThan(tester.getBottomLeft(heading).dy),
+    );
+
+    final input = tester.widget<TextField>(field);
+    expect(input.controller!.text, isEmpty);
+    expect(input.keyboardType, TextInputType.url);
+    expect(input.textInputAction, TextInputAction.done);
+    expect(input.decoration!.hintText, 'Paste a YouTube URL');
+
+    const url = 'https://www.youtube.com/watch?v=test';
+    await tester.enterText(field, url);
+    await tester.pump();
+    expect(input.controller!.text, url);
+    expect(tester.testTextInput.isVisible, isTrue);
+    await tester.tap(heading);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+
+    expect(input.controller!.text, url);
+    expect(app.library.tracks, isEmpty);
+    expect(find.text('PENDING FILES'), findsNothing);
+  });
+
+  testWidgets(
+    'YouTube download keeps progress across tabs and stages a track',
+    (tester) async {
+      late _FakeImport importer;
+      final app = await _pumpApp(
+        tester,
+        [],
+        fakeImport: true,
+        onImporter: (value) => importer = value,
+      );
+      final conversion = importer.conversionGate = Completer<void>();
+      final download = importer.downloadGate = Completer<void>();
+      await _nav(tester, 'Import');
+
+      final field = find.byKey(const ValueKey('yt-url-field'));
+      final button = find.byKey(const ValueKey('yt-download-button'));
+      final progress = find.byKey(const ValueKey('yt-download-progress'));
+      expect(
+        tester.getRect(button).left,
+        greaterThan(tester.getRect(field).right),
+      );
+      final input = tester.element(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      final fill = InputDecorator.containerOf(input)!;
+      final face = tester.getRect(
+        find.descendant(of: button, matching: find.byType(Material)),
+      );
+      expect(fill.localToGlobal(Offset.zero).dy, face.top);
+      expect(fill.size.height, face.height);
+      await tester.enterText(field, 'https://youtu.be/fresh');
+      await tester.tap(button);
+      await tester.pump();
+      expect(importer.downloadCalls, 1);
+      expect(find.text('Converting link...'), findsOneWidget);
+      expect(tester.widget<LinearProgressIndicator>(progress).value, isNull);
+      expect(tester.widget<IconButton>(button).onPressed, isNull);
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Choose files'),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      await tester.tap(_navDestination('Tracks'));
+      await tester.pump();
+      conversion.complete();
+      await tester.pump();
+      await _nav(tester, 'Import');
+      expect(tester.widget<LinearProgressIndicator>(progress).value, 0.5);
+      expect(find.text('Downloading 50%'), findsOneWidget);
+      download.complete();
+      await tester.pumpAndSettle();
+      expect(progress, findsNothing);
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text('Fresh - Download.mp3'), findsOneWidget);
+      expect(app.library.tracks, isEmpty);
+
+      await tester.enterText(field, 'https://youtu.be/fresh');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This video is already in the pending list.'),
+        findsOneWidget,
+      );
+      expect(find.text('Fresh - Download.mp3'), findsOneWidget);
+      expect(importer.downloadCalls, 2);
+
+      await tester.tap(find.widgetWithText(FilledButton, 'Import 1 track'));
+      await tester.pumpAndSettle();
+      expect(app.library.tracks.single.title, 'Fresh');
+    },
+  );
+
+  testWidgets(
+    'YouTube download shows validation and service errors on a narrow screen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+      const captureKey = ValueKey('youtube-controls-capture');
+      late _FakeImport importer;
+      await _pumpApp(
+        tester,
+        [],
+        fakeImport: true,
+        repaintBoundaryKey: captureKey,
+        onImporter: (value) => importer = value,
+      );
+      await _nav(tester, 'Import');
+      final field = find.byKey(const ValueKey('yt-url-field'));
+      final button = find.byKey(const ValueKey('yt-download-button'));
+      final error = find.byKey(const ValueKey('yt-download-error'));
+      await tester.ensureVisible(button);
+      expect(
+        tester.getRect(button).left,
+        greaterThan(tester.getRect(field).right),
+      );
+      final input = tester.element(
+        find.descendant(of: field, matching: find.byType(EditableText)),
+      );
+      final fill = InputDecorator.containerOf(input)!;
+      final face = tester.getRect(
+        find.descendant(of: button, matching: find.byType(Material)),
+      );
+      expect(fill.localToGlobal(Offset.zero).dy, face.top);
+      expect(fill.size.height, face.height);
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find.byKey(captureKey),
+      );
+      final fieldX = tester.getCenter(field).dx.floor();
+      final buttonX = face.left.ceil() + 5;
+      final top = face.top.round();
+      final bottom = face.bottom.round();
+      final spans = await tester.runAsync(() async {
+        final image = await boundary.toImage();
+        try {
+          final bytes = (await image.toByteData())!;
+          int pixel(int x, int y) => bytes.getUint32((y * image.width + x) * 4);
+          (int, int) paintedSpan(int x) {
+            final backdrop = pixel(x, top - 2);
+            final rows = [
+              for (var y = top - 2; y <= bottom + 2; y++)
+                if (pixel(x, y) != backdrop) y,
+            ];
+            return (rows.first, rows.last);
+          }
+
+          return (paintedSpan(fieldX), paintedSpan(buttonX));
+        } finally {
+          image.dispose();
+        }
+      });
+      expect(spans, ((top, bottom - 1), (top, bottom - 1)));
+      expect(tester.getCenter(button).dy, tester.getCenter(field).dy);
+      expect(tester.widget<IconButton>(button).tooltip, 'Download audio');
+      expect(
+        find.text('Paste a YouTube link to download audio.'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.enterText(field, 'https://example.com/video');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(error).data,
+        startsWith('Enter a YouTube link'),
+      );
+      expect(importer.downloadCalls, 0);
+
+      const url = 'https://youtu.be/fresh';
+      await tester.enterText(field, url);
+      await tester.pumpAndSettle();
+      expect(error, findsNothing);
+      importer.downloadError = const YouTubeDownloadException(
+        'Video unavailable.',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(error).data, 'Video unavailable.');
+      expect(tester.widget<TextField>(field).controller!.text, url);
+      expect(tester.widget<IconButton>(button).onPressed, isNotNull);
+      expect(importer.downloadCalls, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Import groups sources in cards and centers its content and actions',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      late _FakeImport importer;
+      await _pumpApp(
+        tester,
+        [],
+        fakeImport: true,
+        onImporter: (value) => importer = value,
+      );
+      await _nav(tester, 'Import');
+
+      final content = find.byKey(const ValueKey('import-content'));
+      final contentBounds = tester.getRect(content);
+      expect(contentBounds.width, 720);
+      expect(contentBounds.center.dx, 500);
+
+      final local = find.byKey(const ValueKey('import-local-card'));
+      final url = find.byKey(const ValueKey('import-url-card'));
+      expect(tester.widget(local), isA<Card>());
+      expect(tester.widget(url), isA<Card>());
+      expect(
+        find.descendant(
+          of: local,
+          matching: find.text('MP3, M4A/AAC, WAV, FLAC, OGG/Opus'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: url,
+          matching: find.byKey(const ValueKey('yt-url-field')),
+        ),
+        findsOneWidget,
+      );
+      final localHeading = tester.getRect(find.text('FROM THIS DEVICE'));
+      final urlHeading = tester.getRect(find.text('DOWNLOAD FROM YT URL'));
+      final localCard = tester.getRect(local);
+      final urlCard = tester.getRect(url);
+      expect(localCard.top - localHeading.bottom, AppSpacing.s);
+      expect(urlHeading.top - localCard.bottom, AppSpacing.xl);
+      expect(urlCard.top - urlHeading.bottom, AppSpacing.s);
+      expect(
+        find.ancestor(
+          of: find.widgetWithText(TextButton, 'Remove all'),
+          matching: find.byType(Card),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.text('Choose files'));
+      await tester.pump();
+      final actions = find.ancestor(
+        of: find.widgetWithText(FilledButton, 'Import 0 tracks'),
+        matching: find.byType(OverflowBar),
+      );
+      final actionsBounds = tester.getRect(actions);
+      expect(actionsBounds.left, localCard.left);
+      expect(actionsBounds.right, localCard.right);
+      importer.read.complete();
+      await tester.pumpAndSettle();
+    },
+  );
+
   testWidgets('import waits for metadata, marks duplicates and accepts edits', (
     tester,
   ) async {
@@ -1808,17 +2125,45 @@ void main() {
       onImporter: (value) => importer = value,
     );
     await _nav(tester, 'Import');
+    final content = find.byKey(const ValueKey('import-content'));
+    final urlField = find.byKey(const ValueKey('yt-url-field'));
+    expect(tester.getSize(content).width, 320);
+    expect(urlField.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
     await tester.tap(find.text('Choose files'));
     await tester.pump();
-    expect(find.text('Fresh.wav'), findsNWidgets(2));
+    expect(tester.widget<TextField>(urlField).enabled, isNot(false));
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('import-local-card')),
+        matching: find.byType(LinearProgressIndicator),
+      ),
+      findsOneWidget,
+    );
     final disabled = find.widgetWithText(FilledButton, 'Import 0 tracks');
     expect(tester.widget<FilledButton>(disabled).onPressed, isNull);
     importer.read.complete();
     await tester.pumpAndSettle();
-    expect(find.textContaining('Duplicate'), findsOneWidget);
+    final duplicate = find.textContaining('Duplicate');
+    await tester.scrollUntilVisible(
+      duplicate,
+      100,
+      scrollable: find
+          .descendant(of: content, matching: find.byType(Scrollable))
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(duplicate.hitTestable(), findsOneWidget);
+    expect(
+      find.ancestor(of: duplicate, matching: find.byType(Card)),
+      findsOneWidget,
+    );
     expect(find.textContaining('Title: Fresh'), findsNWidgets(2));
     expect(find.textContaining('Artist: Rina'), findsNWidgets(2));
-    await tester.tap(find.byTooltip('Edit metadata for Fresh.wav'));
+    final editMetadata = find.byTooltip('Edit metadata for Fresh.wav');
+    await tester.ensureVisible(editMetadata);
+    await tester.pumpAndSettle();
+    await tester.tap(editMetadata);
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, 'Title'),
@@ -1977,7 +2322,26 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final semantics = tester.ensureSemantics();
     try {
-      await _pumpApp(tester, [a, b, c]);
+      const captureKey = ValueKey('search-action-backgrounds');
+      await _pumpApp(tester, [a, b, c], repaintBoundaryKey: captureKey);
+
+      Future<int> buttonBackground(Finder button) async {
+        final bounds = tester.getRect(button);
+        final x = (bounds.left + 7).floor();
+        final y = bounds.center.dy.floor();
+        final boundary = tester.renderObject<RenderRepaintBoundary>(
+          find.byKey(captureKey),
+        );
+        return (await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final bytes = (await image.toByteData())!;
+            return bytes.getUint32((y * image.width + x) * 4);
+          } finally {
+            image.dispose();
+          }
+        }))!;
+      }
 
       final tracksSearch = tester
           .getSize(find.byKey(const ValueKey('tracks-search')))
@@ -2017,9 +2381,28 @@ void main() {
         tester.getSize(find.byKey(const ValueKey('library-filter'))).height,
         moreOrLessEquals(librarySearch),
       );
+      final sort = find.byKey(const ValueKey('library-sort'));
+      final sortSize = tester.getSize(sort);
+      final sortBackground = await buttonBackground(sort);
+      final sortStyle = tester.widget<PopupMenuButton<bool>>(sort).style;
+      final searchDecoration = tester
+          .widget<TextField>(find.byType(TextField))
+          .decoration!;
+      expect(sortSize.height, moreOrLessEquals(librarySearch));
+
+      await _nav(tester, 'Import');
+      final urlField = find.byKey(const ValueKey('yt-url-field'));
+      final download = find.byKey(const ValueKey('yt-download-button'));
+      expect(tester.getSize(urlField).height, librarySearch);
+      expect(tester.getSize(download), sortSize);
+      expect(await buttonBackground(download), sortBackground);
+      expect(tester.widget<IconButton>(download).style, sortStyle);
+      final urlDecoration = tester.widget<TextField>(urlField).decoration!;
+      expect(urlDecoration.constraints, searchDecoration.constraints);
+      expect(urlDecoration.contentPadding, searchDecoration.contentPadding);
       expect(
-        tester.getSize(find.byKey(const ValueKey('library-sort'))).height,
-        moreOrLessEquals(librarySearch),
+        urlDecoration.prefixIconConstraints,
+        searchDecoration.prefixIconConstraints,
       );
     } finally {
       semantics.dispose();
@@ -2072,6 +2455,7 @@ void main() {
     final nav = find.byType(AppBottomNav);
     expect(find.descendant(of: nav, matching: find.byType(Text)), findsNothing);
     final palette = tester.element(nav).palette;
+    final clear = palette.selection.withValues(alpha: 0);
     Finder indicator(int index) => find.byKey(ValueKey('nav-indicator-$index'));
     BoxDecoration decoration(int index) =>
         tester
@@ -2084,11 +2468,13 @@ void main() {
                 .decoration
             as BoxDecoration;
 
+    Icon iconAt(String name) => tester.widget<Icon>(
+      find.descendant(of: _navDestination(name), matching: find.byType(Icon)),
+    );
+
     void expectDestination(String name, {required bool selected}) {
       final destination = _navDestination(name);
-      final icon = tester.widget<Icon>(
-        find.descendant(of: destination, matching: find.byType(Icon)),
-      );
+      final icon = iconAt(name);
       expect(icon.size, 22);
       final palette = tester.element(destination).palette;
       expect(icon.color, selected ? palette.primary : palette.muted);
@@ -2108,23 +2494,44 @@ void main() {
 
     expectDestination('Tracks', selected: true);
     expectDestination('Library', selected: false);
-    expect(tester.getSize(indicator(0)), const Size(48, 30));
+    final tracksBounds = tester.getRect(_navDestination('Tracks'));
+    expect(tracksBounds.height, 48);
+    expect(tester.getRect(indicator(0)), tracksBounds);
+    expect(AppPalette.dark.selection, AppPalette.dark.playing);
+    expect(AppPalette.light.selection, AppPalette.light.playing);
+    for (final name in ['Tracks', 'Library']) {
+      final tab = tester.widget<InkWell>(_navDestination(name));
+      expect(tab.splashFactory, NoSplash.splashFactory);
+      final overlay = tab.overlayColor!;
+      for (final state in [
+        WidgetState.hovered,
+        WidgetState.pressed,
+        WidgetState.focused,
+      ]) {
+        expect(overlay.resolve({state}), Colors.transparent);
+      }
+    }
     expect(decoration(0).color, palette.selection);
     expect(decoration(0).borderRadius, AppRadius.standard);
-    expect(decoration(1).color, Colors.transparent);
+    expect(decoration(1).color, clear);
     await tester.tap(_navDestination('Library'));
     await tester.pump();
-    await tester.pump(const Duration(milliseconds: 70));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(decoration(1).color, isNot(anyOf(clear, palette.selection)));
     expect(
-      decoration(1).color,
-      isNot(anyOf(Colors.transparent, palette.selection)),
+      iconAt('Library').color,
+      isNot(anyOf(palette.primary, palette.muted)),
     );
     await tester.pumpAndSettle();
     expectDestination('Tracks', selected: false);
     expectDestination('Library', selected: true);
     expectDestination('Settings', selected: false);
-    expect(decoration(0).color, Colors.transparent);
+    expect(decoration(0).color, clear);
     expect(decoration(1).color, palette.selection);
+    expect(
+      tester.getRect(indicator(1)),
+      tester.getRect(_navDestination('Library')),
+    );
 
     dispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
       disableAnimations: true,
@@ -2133,8 +2540,48 @@ void main() {
     await tester.tap(_navDestination('Settings'));
     await tester.pump();
     expectDestination('Settings', selected: true);
-    expect(decoration(1).color, Colors.transparent);
+    expect(decoration(1).color, clear);
     expect(decoration(3).color, palette.selection);
+  });
+
+  testWidgets('navbar keeps its tint when a hovered tab becomes active', (
+    tester,
+  ) async {
+    await _pumpApp(tester, []);
+    final palette = tester.element(find.byType(AppBottomNav)).palette;
+    BoxDecoration decoration(int index) =>
+        tester
+                .widget<DecoratedBox>(
+                  find.descendant(
+                    of: find.byKey(ValueKey('nav-indicator-$index')),
+                    matching: find.byType(DecoratedBox),
+                  ),
+                )
+                .decoration
+            as BoxDecoration;
+
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: Offset.zero);
+    addTearDown(mouse.removePointer);
+
+    await mouse.moveTo(tester.getCenter(_navDestination('Library')));
+    await tester.pumpAndSettle();
+    expect(decoration(1).color, palette.playing);
+
+    await tester.tap(_navDestination('Library'));
+    await tester.pump();
+    // The click frame must keep the full tint, not fall back to alpha 0.
+    expect(decoration(1).color, palette.playing);
+    for (var frame = 0; frame < 4; frame++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(decoration(1).color, palette.playing);
+    }
+
+    await mouse.moveTo(tester.getCenter(_navDestination('Tracks')));
+    await tester.pumpAndSettle();
+    // Leaving the now-selected tab keeps the active tint.
+    expect(decoration(1).color, palette.playing);
+    expect(decoration(0).color, palette.playing);
   });
 
   testWidgets('appearance follows the OS and remembers explicit choices', (

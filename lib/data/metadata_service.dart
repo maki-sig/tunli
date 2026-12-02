@@ -26,6 +26,18 @@ class TrackMetadata {
   final int? trackNumber, year;
   final bool labelsFromFilename;
 
+  TrackMetadata withAlbum(String value) => TrackMetadata(
+    title: title,
+    artist: artist,
+    album: value,
+    genre: genre,
+    albumArtist: albumArtist,
+    duration: duration,
+    trackNumber: trackNumber,
+    year: year,
+    labelsFromFilename: labelsFromFilename,
+  );
+
   TrackMetadata withLabels(
     String title,
     String artist,

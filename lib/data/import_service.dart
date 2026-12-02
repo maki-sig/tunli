@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
@@ -7,6 +8,7 @@ import '../core/constants.dart';
 import '../models/track.dart';
 import '../state/library_controller.dart';
 import 'metadata_service.dart';
+import 'youtube_downloader.dart';
 
 enum ImportStatus {
   reading('Reading…'),
@@ -21,11 +23,20 @@ enum ImportStatus {
 }
 
 class ImportFile {
-  ImportFile(this.name, this.path, {this.picked});
+  ImportFile(
+    this.name,
+    this.path, {
+    this.picked,
+    this._staging,
+    this.fingerprintOverride,
+    this.art,
+  });
 
   final String name;
   String? path;
   final PlatformFile? picked;
+  final String? fingerprintOverride;
+  ({Uint8List bytes, String extension})? art;
   Directory? _staging;
   int size = 0;
   ImportStatus status = ImportStatus.reading;
@@ -33,14 +44,15 @@ class ImportFile {
   String? error;
 
   String get extension => p.extension(name).toLowerCase().replaceFirst('.', '');
-  String get fingerprint => '${name.toLowerCase()}:$size';
+  String get fingerprint =>
+      fingerprintOverride ?? '${name.toLowerCase()}:$size';
 
   Future<void> release() async {
     final staging = _staging;
     _staging = null;
     if (staging == null) return;
     try {
-      // This directory was created exclusively for this picker result.
+      // Each staged file owns its temporary directory.
       final file = path;
       if (file != null && await File(file).exists()) await File(file).delete();
       await staging.delete();
@@ -51,10 +63,15 @@ class ImportFile {
 }
 
 class ImportService {
-  ImportService(this.library, {this.metadata = const MetadataService()});
+  ImportService(
+    this.library, {
+    this.metadata = const MetadataService(),
+    this._downloader,
+  });
 
   final LibraryController library;
   final MetadataService metadata;
+  final YouTubeDownloader? _downloader;
   bool get supportsFolders =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
 
@@ -85,6 +102,60 @@ class ImportService {
       files.add(file);
     }
     return (files: files, capped: false);
+  }
+
+  Future<ImportFile> downloadYouTube(
+    String url, {
+    void Function(YouTubeDownloadProgress)? onProgress,
+  }) async {
+    const converting = YouTubeDownloadPhase.converting;
+    const downloading = YouTubeDownloadPhase.downloading;
+    final downloader = _downloader ?? YouTubeDownloader();
+    try {
+      onProgress?.call(const YouTubeDownloadProgress(converting));
+      final info = await downloader.convert(url);
+      final fingerprint = 'yt:${info.videoId}';
+      if (library.tracks.any(
+        (track) => track.sourceFingerprint == fingerprint,
+      )) {
+        throw const YouTubeDownloadException(
+          'This video is already in your library.',
+        );
+      }
+
+      final name = _downloadName(info);
+      final staging = await Directory.systemTemp.createTemp('tunli-yt-');
+      final target = File(p.join(staging.path, 'source.mp3'));
+      final item = ImportFile(
+        name,
+        target.path,
+        staging: staging,
+        fingerprintOverride: fingerprint,
+      );
+      try {
+        onProgress?.call(const YouTubeDownloadProgress(downloading));
+        await downloader.download(
+          info,
+          target,
+          onProgress: (fraction) =>
+              onProgress?.call(YouTubeDownloadProgress(downloading, fraction)),
+        );
+        await inspect(item);
+        if (item.status != ImportStatus.ready) {
+          throw const YouTubeDownloadException(
+            'The downloaded audio could not be read.',
+          );
+        }
+        item.tags = item.tags!.withAlbum('YouTube');
+        item.art = await downloader.thumbnail(info);
+        return item;
+      } catch (_) {
+        await item.release();
+        rethrow;
+      }
+    } finally {
+      if (_downloader == null) downloader.close();
+    }
   }
 
   Future<void> inspect(ImportFile item) async {
@@ -160,7 +231,7 @@ class ImportService {
     var committed = false;
     try {
       audio = await store.copyAudio(item.path!, id, item.extension);
-      final cover = await metadata.cover(audio);
+      final cover = item.art ?? await metadata.cover(audio);
       if (cover != null) {
         try {
           art = await store.writeArt(cover.bytes, id, cover.extension);
@@ -204,4 +275,12 @@ class ImportService {
       }
     }
   }
+}
+
+String _downloadName(YouTubeTrackInfo info) {
+  final cleaned = info.title
+      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  return '${String.fromCharCodes(cleaned.runes.take(120))}.mp3';
 }

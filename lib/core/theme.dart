@@ -29,6 +29,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   final Color line;
   final Color lineStrong;
   final Color progressTrack;
+  // The active navigation tint matches playing, the hover overlay.
   final Color selection;
   final Color focus;
   final Color playing;
@@ -46,7 +47,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     line: Color(0x14ffffff),
     lineStrong: Color(0x24ffffff),
     progressTrack: Color(0x5cffffff),
-    selection: Color(0x24ffffff),
+    selection: Color(0x0fffffff),
     focus: Color(0x2affffff),
     playing: Color(0x0fffffff),
     paused: Color(0x08ffffff),
@@ -64,7 +65,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
     line: Color(0x24000000),
     lineStrong: Color(0x38000000),
     progressTrack: Color(0x73000000),
-    selection: Color(0x24000000),
+    selection: Color(0x12000000),
     focus: Color(0x39000000),
     playing: Color(0x12000000),
     paused: Color(0x08000000),
@@ -79,6 +80,7 @@ class AppPalette extends ThemeExtension<AppPalette> {
   });
 
   ButtonStyle get searchActionStyle => ButtonStyle(
+    backgroundColor: WidgetStatePropertyAll(background),
     side: WidgetStatePropertyAll(BorderSide(color: lineStrong)),
     shape: const WidgetStatePropertyAll(AppRadius.shape),
   );
@@ -201,6 +203,19 @@ const labelText = TextStyle(
 );
 const dialogTitle = TextStyle(fontSize: 18, fontWeight: FontWeight.w700);
 const controlHeight = 44.0;
+
+const searchFieldDecoration = InputDecoration(
+  constraints: BoxConstraints.tightFor(height: controlHeight),
+  contentPadding: EdgeInsets.symmetric(horizontal: AppSpacing.m),
+  prefixIconConstraints: BoxConstraints.tightFor(
+    width: controlHeight,
+    height: controlHeight,
+  ),
+  suffixIconConstraints: BoxConstraints.tightFor(
+    width: controlHeight,
+    height: controlHeight,
+  ),
+);
 
 AnimationStyle modalAnimation(BuildContext context) =>
     MediaQuery.disableAnimationsOf(context)

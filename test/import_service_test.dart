@@ -1,10 +1,12 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:tunli/data/import_service.dart';
 import 'package:tunli/data/library_store.dart';
 import 'package:tunli/data/metadata_service.dart';
+import 'package:tunli/data/youtube_downloader.dart';
 import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/state/library_controller.dart';
 
@@ -77,6 +79,103 @@ void main() {
     expect(await File(saved.artPath!).exists(), isFalse);
     expect(await source.exists(), isTrue);
   });
+
+  test(
+    'YouTube stages metadata and art, then imports and dedupes by video ID',
+    () async {
+      final source = await writeTestWave(
+        File(p.join(sandbox.path, 'fixture.wav')),
+      );
+      final downloader = _FakeYouTubeDownloader(await source.readAsBytes());
+      addTearDown(downloader.close);
+      importer = ImportService(library, downloader: downloader);
+      final progress = <YouTubeDownloadProgress>[];
+      final item = await importer.downloadYouTube(
+        _youtubeUrl,
+        onProgress: progress.add,
+      );
+      addTearDown(item.release);
+      expect(item.status, ImportStatus.ready);
+      expect(item.name, 'Latest Song - Atlas.mp3');
+      expect(item.tags?.title, 'Latest Song');
+      expect(item.tags?.artist, 'Atlas');
+      expect(item.tags?.labelsFromFilename, isTrue);
+      expect(item.tags?.album, 'YouTube');
+      expect(item.tags?.duration, const Duration(seconds: 2));
+      expect(item.size, await source.length());
+      expect(item.fingerprint, 'yt:example');
+      expect(item.art?.bytes, fixtureCover);
+      expect(progress.map((entry) => entry.phase), [
+        YouTubeDownloadPhase.converting,
+        YouTubeDownloadPhase.downloading,
+        YouTubeDownloadPhase.downloading,
+      ]);
+      expect(progress.last.fraction, 1.0);
+      expect(library.tracks, isEmpty);
+
+      await importer.importOne(item);
+      expect(item.status, ImportStatus.done);
+      final saved = (await store.load()).single;
+      expect(saved.sourceFingerprint, 'yt:example');
+      expect(await File(saved.artPath!).readAsBytes(), fixtureCover);
+      expect(
+        await File(saved.filePath).readAsBytes(),
+        await source.readAsBytes(),
+      );
+      expect(await downloader.target.parent.exists(), isFalse);
+
+      await expectLater(
+        importer.downloadYouTube(_youtubeUrl),
+        throwsA(
+          isA<YouTubeDownloadException>().having(
+            (error) => error.message,
+            'message',
+            'This video is already in your library.',
+          ),
+        ),
+      );
+      expect(downloader.downloadCalls, 1);
+    },
+  );
+
+  test(
+    'YouTube stages without thumbnail and releases the file when discarded',
+    () async {
+      final source = await writeTestWave(
+        File(p.join(sandbox.path, 'fixture.wav')),
+      );
+      final downloader = _FakeYouTubeDownloader(
+        await source.readAsBytes(),
+        hasThumbnail: false,
+      );
+      addTearDown(downloader.close);
+      importer = ImportService(library, downloader: downloader);
+      final item = await importer.downloadYouTube(_youtubeUrl);
+      expect(item.art, isNull);
+      await item.release();
+      expect(await downloader.target.parent.exists(), isFalse);
+    },
+  );
+
+  test(
+    'YouTube cleans staging after an empty file or interrupted download',
+    () async {
+      for (final failDownload in [false, true]) {
+        final downloader = _FakeYouTubeDownloader(
+          failDownload ? [1, 2] : [],
+          failDownload: failDownload,
+        );
+        addTearDown(downloader.close);
+        importer = ImportService(library, downloader: downloader);
+        await expectLater(
+          importer.downloadYouTube(_youtubeUrl),
+          throwsA(isA<YouTubeDownloadException>()),
+        );
+        expect(await downloader.target.parent.exists(), isFalse);
+      }
+      expect(library.tracks, isEmpty);
+    },
+  );
 
   test('untagged audio uses filename and parent folder fallbacks', () async {
     final source = await writeTestWave(
@@ -159,4 +258,55 @@ void main() {
       expect((await store.loadPlayer())?.toJson(), snapshot.toJson());
     },
   );
+}
+
+const _youtubeUrl = 'https://youtu.be/example';
+
+class _FakeYouTubeDownloader extends YouTubeDownloader {
+  _FakeYouTubeDownloader(
+    this.bytes, {
+    this.hasThumbnail = true,
+    this.failDownload = false,
+  });
+
+  final List<int> bytes;
+  final bool hasThumbnail;
+  final bool failDownload;
+  late File target;
+  int downloadCalls = 0;
+
+  @override
+  Future<YouTubeTrackInfo> convert(
+    String url, {
+    String quality = youTubeAudioQuality,
+  }) async {
+    expect(url, _youtubeUrl);
+    return const YouTubeTrackInfo(
+      videoId: 'example',
+      title: 'Latest Song - Atlas',
+      downloadUrl: 'https://audio.example/latest.mp3',
+    );
+  }
+
+  @override
+  Future<void> download(
+    YouTubeTrackInfo info,
+    File target, {
+    void Function(double? fraction)? onProgress,
+  }) async {
+    downloadCalls++;
+    this.target = target;
+    addTearDown(() async {
+      if (await target.exists()) await target.delete();
+      if (await target.parent.exists()) await target.parent.delete();
+    });
+    await target.writeAsBytes(bytes);
+    if (failDownload) throw const YouTubeDownloadException('Interrupted.');
+    onProgress?.call(1);
+  }
+
+  @override
+  Future<({Uint8List bytes, String extension})?> thumbnail(
+    YouTubeTrackInfo info,
+  ) async => hasThumbnail ? (bytes: fixtureCover, extension: 'png') : null;
 }
