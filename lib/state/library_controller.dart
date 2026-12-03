@@ -24,7 +24,14 @@ class LibraryController extends ChangeNotifier {
   int _artRevision = 0;
   String? _warning;
 
-  Future<void> Function(Set<String> ids)? onTracksRemoved;
+  final _tracksRemovedListeners = <Future<void> Function(Set<String>)>[];
+
+  void addTracksRemovedListener(Future<void> Function(Set<String>) listener) =>
+      _tracksRemovedListeners.add(listener);
+
+  void removeTracksRemovedListener(
+    Future<void> Function(Set<String>) listener,
+  ) => _tracksRemovedListeners.remove(listener);
 
   List<Track> get tracks => _tracks;
   int get revision => _revision;
@@ -221,7 +228,16 @@ class LibraryController extends ChangeNotifier {
     await store.save(next);
     _dirty = false;
     _replace(next);
-    await onTracksRemoved?.call(removed.map((track) => track.id).toSet());
+    final removedIds = Set<String>.unmodifiable(
+      removed.map((track) => track.id),
+    );
+    for (final listener in List.of(_tracksRemovedListeners)) {
+      try {
+        await listener(removedIds);
+      } catch (_) {
+        reportWarning('Some saved data could not be updated.');
+      }
+    }
     for (final track in removed) {
       try {
         await store.deleteManagedFiles(

@@ -32,7 +32,7 @@ class PlayerController extends ChangeNotifier {
         }),
       );
     }
-    library.onTracksRemoved = removeFromLibrary;
+    library.addTracksRemovedListener(removeFromLibrary);
     library.addListener(_onLibraryChanged);
   }
 
@@ -675,7 +675,7 @@ class PlayerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     library.removeListener(_onLibraryChanged);
-    library.onTracksRemoved = null;
+    library.removeTracksRemovedListener(removeFromLibrary);
     for (final subscription in _subscriptions) {
       unawaited(subscription.cancel());
     }

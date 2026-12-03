@@ -4,6 +4,7 @@ import '../widgets/app_bottom_nav.dart';
 import '../widgets/mini_player.dart';
 import 'import_page.dart';
 import 'library_page.dart';
+import 'playlists_page.dart';
 import 'settings_page.dart';
 import 'tracks_page.dart';
 
@@ -39,13 +40,14 @@ class _HomeShellState extends State<HomeShell> {
             children: [
               TracksPage(
                 debounce: widget.debounce,
-                openImport: () => _select(2),
+                openImport: () => _select(3),
               ),
               LibraryPage(
                 debounce: widget.debounce,
                 active: _index == 1,
-                openImport: () => _select(2),
+                openImport: () => _select(3),
               ),
+              PlaylistsPage(debounce: widget.debounce, active: _index == 2),
               const ImportPage(),
               const SettingsPage(),
             ],

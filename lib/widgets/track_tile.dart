@@ -11,10 +11,20 @@ import 'playing_indicator.dart';
 enum _TrackAction { play, playNext, queue, favorite, edit, remove }
 
 class TrackTile extends StatefulWidget {
-  const TrackTile({super.key, required this.track, required this.onPlay});
+  const TrackTile({
+    super.key,
+    required this.track,
+    required this.onPlay,
+    this.removeLabel = 'Remove from library',
+    this.onRemove,
+    this.showRemove = true,
+  });
 
   final Track track;
   final VoidCallback onPlay;
+  final String removeLabel;
+  final Future<void> Function()? onRemove;
+  final bool showRemove;
 
   @override
   State<TrackTile> createState() => _TrackTileState();
@@ -53,6 +63,11 @@ class _TrackTileState extends State<TrackTile> {
           ),
         );
       case _TrackAction.remove:
+        if (!widget.showRemove) return;
+        if (widget.onRemove case final remove?) {
+          await remove();
+          return;
+        }
         final confirmed = await showDialog<bool>(
           context: context,
           animationStyle: modalAnimation(context),
@@ -178,10 +193,11 @@ class _TrackTileState extends State<TrackTile> {
                           value: _TrackAction.edit,
                           child: Text('Edit'),
                         ),
-                        const PopupMenuItem(
-                          value: _TrackAction.remove,
-                          child: Text('Remove from library'),
-                        ),
+                        if (widget.showRemove)
+                          PopupMenuItem(
+                            value: _TrackAction.remove,
+                            child: Text(widget.removeLabel),
+                          ),
                       ],
                     ),
                   ],

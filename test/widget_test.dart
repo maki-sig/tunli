@@ -14,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 import 'package:tunli/app.dart';
 import 'package:tunli/core/constants.dart';
+import 'package:tunli/core/youtube_gradient_cover.dart';
 import 'package:tunli/core/theme.dart';
 import 'package:tunli/data/import_service.dart';
 import 'package:tunli/data/library_store.dart';
@@ -21,6 +22,7 @@ import 'package:tunli/data/metadata_service.dart';
 import 'package:tunli/data/settings_store.dart';
 import 'package:tunli/data/youtube_downloader.dart';
 import 'package:tunli/models/player_snapshot.dart';
+import 'package:tunli/models/playlist.dart';
 import 'package:tunli/models/track.dart';
 import 'package:tunli/playback/player_controller.dart';
 import 'package:tunli/screens/edit_track_details_page.dart';
@@ -30,12 +32,15 @@ import 'package:tunli/screens/library_page.dart';
 import 'package:tunli/screens/settings_page.dart';
 import 'package:tunli/screens/tracks_page.dart';
 import 'package:tunli/state/library_controller.dart';
+import 'package:tunli/state/playlist_controller.dart';
 import 'package:tunli/state/settings_controller.dart';
 import 'package:tunli/widgets/app_bottom_nav.dart';
 import 'package:tunli/widgets/artwork.dart';
+import 'package:tunli/widgets/playlist_cover.dart';
 import 'package:tunli/widgets/queue_sheet.dart';
 import 'package:tunli/widgets/ring_progress.dart';
 import 'package:tunli/widgets/seek_bar.dart';
+import 'package:tunli/widgets/track_tile.dart';
 
 import 'support/fixtures.dart';
 import 'support/wave_fixture.dart';
@@ -126,6 +131,7 @@ class _FakeImport extends ImportService {
 
   Completer<void>? conversionGate, preparationGate, downloadGate;
   YouTubeDownloadException? downloadError;
+  Uint8List? downloadCover;
   int downloadCalls = 0;
 
   @override
@@ -151,6 +157,9 @@ class _FakeImport extends ImportService {
         'Fresh - Download.mp3',
         '/download/Fresh - Download.mp3',
         fingerprintOverride: 'yt:fresh',
+        art: downloadCover == null
+            ? null
+            : (bytes: downloadCover!, extension: 'png'),
       )
       ..size = 100
       ..tags = const TrackMetadata(
@@ -240,7 +249,12 @@ class _DelayedSourceEngine extends FakeAudioEngine {
 }
 
 Future<
-  ({PlayerController player, FakeAudioEngine engine, LibraryController library})
+  ({
+    PlayerController player,
+    FakeAudioEngine engine,
+    LibraryController library,
+    PlaylistController playlists,
+  })
 >
 _pumpApp(
   WidgetTester tester,
@@ -251,8 +265,11 @@ _pumpApp(
   Key? repaintBoundaryKey,
   FakeAudioEngine? audioEngine,
 }) async {
-  final library = LibraryController(InMemoryLibraryStore(tracks: tracks));
+  final store = InMemoryLibraryStore(tracks: tracks);
+  final library = LibraryController(store);
   await library.load();
+  final playlists = PlaylistController(store, library);
+  await playlists.load();
   final engine = audioEngine ?? FakeAudioEngine();
   final player = PlayerController(engine, library);
   final settings = SettingsController(settingsStore ?? _MemorySettingsStore());
@@ -261,6 +278,7 @@ _pumpApp(
   if (importer != null) onImporter?.call(importer);
   final app = TunliApp(
     library: library,
+    playlists: playlists,
     player: player,
     settings: settings,
     importer: importer,
@@ -272,7 +290,12 @@ _pumpApp(
         : RepaintBoundary(key: repaintBoundaryKey, child: app),
   );
   await tester.pumpAndSettle();
-  return (player: player, engine: engine, library: library);
+  return (
+    player: player,
+    engine: engine,
+    library: library,
+    playlists: playlists,
+  );
 }
 
 Future<void> _nav(WidgetTester tester, String name) async {
@@ -421,6 +444,43 @@ void main() {
     album: 'North',
     genre: 'Electronic',
   );
+
+  testWidgets('Stop playback releases the session and closes the full player', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a, b]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+    final stop = find.byKey(const ValueKey('full-player-stop'));
+
+    expect(stop.hitTestable(), findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(find.bySemanticsLabel('Stop playback'), findsOneWidget);
+    } finally {
+      semantics.dispose();
+    }
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('full-player-header')),
+        matching: stop,
+      ),
+      findsOneWidget,
+    );
+    expect(app.engine.active, isTrue);
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+
+    expect(app.engine.active, isFalse);
+    expect(app.player.isPlaying, isFalse);
+    expect(app.player.isSourceReady, isFalse);
+    expect(app.player.queue, [a, b]);
+    expect(find.byType(FullPlayerPage), findsNothing);
+    await _openPlayer(tester, a.title);
+    expect(stop, findsNothing);
+  });
 
   testWidgets(
     'full-player actions share the current track and open equalizer',
@@ -1378,7 +1438,7 @@ void main() {
     expect(app.player.current, isNull);
   });
 
-  testWidgets('empty launch has four destinations and import action', (
+  testWidgets('empty launch has five destinations and import action', (
     tester,
   ) async {
     await _pumpApp(tester, []);
@@ -1386,13 +1446,455 @@ void main() {
     expect(find.byKey(const ValueKey('mini-player')), findsNothing);
     await tester.tap(find.text('Import music'));
     await tester.pumpAndSettle();
-    expect(find.text('Files stay on this device.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('import-content')), findsOneWidget);
     await _nav(tester, 'Library');
     expect(find.text('Your library is empty'), findsOneWidget);
     await _nav(tester, 'Settings');
     expect(find.text('Appearance'), findsOneWidget);
     await _nav(tester, 'Tracks');
     expect(find.text('No tracks yet'), findsOneWidget);
+  });
+
+  testWidgets('creates, edits, and deletes a playlist at narrow width', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final app = await _pumpApp(tester, [a, b]);
+    await _nav(tester, 'Playlists');
+    expect(
+      find.byKey(const ValueKey('playlist-row-favorites')),
+      findsOneWidget,
+    );
+    expect(app.playlists.playlists, isEmpty);
+    final create = find.byKey(const ValueKey('new-playlist'));
+    expect(create.hitTestable(), findsOneWidget);
+    await tester.tap(create);
+    await tester.pumpAndSettle();
+
+    final name = find.byKey(const ValueKey('playlist-name'));
+    final description = find.byKey(const ValueKey('playlist-description'));
+    final save = find.byKey(const ValueKey('playlist-save'));
+    expect(save.hitTestable(), findsOneWidget);
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Enter a playlist name.'), findsOneWidget);
+    await tester.ensureVisible(name);
+    await tester.enterText(name, '  Night Drive  ');
+    await tester.ensureVisible(description);
+    await tester.enterText(description, 'Songs for the road');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    final item = app.playlists.playlists.single;
+    expect(item.name, 'Night Drive');
+    expect(find.textContaining('Songs for the road'), findsOneWidget);
+    await tester.tap(find.byKey(ValueKey('playlist-row-${item.id}')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('playlist-add-songs')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Delete playlist').hitTestable(), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('playlist-add-songs')));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('add-songs-apply')).hitTestable(),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(ValueKey('add-song-${a.id}')).hitTestable(),
+      findsOneWidget,
+    );
+    await tester.tap(find.byTooltip('Close song picker'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Edit playlist'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(name);
+    await tester.enterText(name, 'Morning Drive');
+    await tester.ensureVisible(description);
+    await tester.enterText(description, 'Early songs');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('Morning Drive'), findsOneWidget);
+    expect(find.text('Early songs'), findsOneWidget);
+    await tester.tap(find.byTooltip('Delete playlist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(TextButton, 'Delete'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('playlist-row-favorites')),
+      findsOneWidget,
+    );
+    expect(app.playlists.playlists, isEmpty);
+    expect(app.library.tracks, [a, b]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Favorites is pinned and follows library changes in its open detail',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 568);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final app = await _pumpApp(tester, [a.copyWith(favorite: true), b]);
+      await _nav(tester, 'Playlists');
+      final row = find.byKey(const ValueKey('playlist-row-favorites'));
+      final cover = find.byKey(const ValueKey('playlist-cover-favorites'));
+      final heart = find.byKey(const ValueKey('favorites-heart'));
+      expect(find.descendant(of: cover, matching: heart), findsOneWidget);
+      expect(
+        find.descendant(of: row, matching: find.text('Favorites')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: row, matching: find.textContaining('1 track')),
+        findsOneWidget,
+      );
+      expect(row.hitTestable(), findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final hero = find.byKey(const ValueKey('playlist-detail-cover'));
+      expect(find.descendant(of: hero, matching: heart), findsOneWidget);
+      expect(find.text('Every song you favorite appears here.'), findsNothing);
+      expect(find.widgetWithText(TrackTile, a.title), findsOneWidget);
+      for (final key in [
+        'playlist-edit',
+        'playlist-delete',
+        'playlist-add-songs',
+      ]) {
+        expect(find.byKey(ValueKey(key)), findsNothing);
+      }
+      await tester.tap(find.byTooltip('Options for ${a.title}'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove from playlist'), findsNothing);
+      expect(find.text('Remove from library'), findsNothing);
+      expect(find.text('Edit'), findsOneWidget);
+      expect(find.text('Unfavorite'), findsOneWidget);
+      await tester.tap(find.text('Unfavorite'));
+      await tester.pumpAndSettle();
+      expect(find.text('No favorites yet'), findsOneWidget);
+      expect(find.widgetWithText(TrackTile, a.title), findsNothing);
+      await app.library.toggleFavorite(b.id);
+      await app.library.flush();
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TrackTile, b.title), findsOneWidget);
+      await tester.tap(find.text('Play'));
+      await tester.pumpAndSettle();
+      expect(app.player.queueTitle, 'Playlist: Favorites');
+      expect(app.player.queue.map((track) => track.id), [b.id]);
+      expect(app.playlists.playlists, isEmpty);
+      expect((await app.library.store.loadPlaylists()).playlists, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('playlist grid fits narrow screens and persists the layout', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 568);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+    final app = await _pumpApp(tester, [a]);
+    await _nav(tester, 'Playlists');
+    final toggle = find.byKey(const ValueKey('playlists-layout'));
+    expect(toggle.hitTestable(), findsOneWidget);
+    final item = await app.playlists.createPlaylist(
+      name: 'A long playlist name that needs an ellipsis',
+      description: 'A description that also needs one line with an ellipsis.',
+    );
+    final other = await app.playlists.createPlaylist(name: 'Second');
+    await app.library.toggleFavorite(a.id);
+    await app.library.flush();
+    await tester.pumpAndSettle();
+    final favoritesRow = find.byKey(const ValueKey('playlist-row-favorites'));
+    final otherRow = find.byKey(ValueKey('playlist-row-${other.id}'));
+    expect(
+      tester.getTopLeft(favoritesRow).dy,
+      lessThan(tester.getTopLeft(otherRow).dy),
+    );
+    expect(find.byKey(ValueKey('playlist-row-${item.id}')), findsOneWidget);
+    final card = find.byKey(ValueKey('playlist-card-${item.id}'));
+    final otherCard = find.byKey(ValueKey('playlist-card-${other.id}'));
+    expect(card, findsNothing);
+
+    Finder segment(String label) =>
+        find.descendant(of: toggle, matching: find.byTooltip(label));
+    final listControl = segment('List');
+    final gridControl = segment('Grid');
+    final layout = tester.widget<SegmentedButton<PlaylistLayout>>(toggle);
+    final palette = tester.element(toggle).palette;
+    final reference = palette.searchActionStyle;
+    expect(layout.style?.side, reference.side);
+    expect(layout.style?.shape, reference.shape);
+    expect(
+      layout.style?.backgroundColor?.resolve({}),
+      reference.backgroundColor?.resolve({}),
+    );
+    expect(
+      layout.style?.backgroundColor?.resolve({WidgetState.selected}),
+      Color.alphaBlend(palette.playing, palette.background),
+    );
+    expect(layout.style?.visualDensity, VisualDensity.standard);
+    expect(layout.style?.tapTargetSize, MaterialTapTargetSize.shrinkWrap);
+    final create = find.byKey(const ValueKey('new-playlist'));
+    expect(
+      tester.getRect(create).left - tester.getRect(toggle).right,
+      AppSpacing.s,
+    );
+    expect(tester.getCenter(toggle).dy, tester.getCenter(create).dy);
+    for (final control in [listControl, gridControl]) {
+      final face = find.descendant(of: create, matching: find.byType(Material));
+      expect(tester.getRect(control).top, tester.getRect(face).top);
+      expect(tester.getRect(control).bottom, tester.getRect(face).bottom);
+      final icon = find.descendant(of: control, matching: find.byType(Icon));
+      expect(tester.widget<Icon>(icon).size, 18);
+    }
+    await tester.tap(gridControl);
+    await tester.pumpAndSettle();
+    expect(app.playlists.layout, PlaylistLayout.grid);
+    expect(
+      (await app.library.store.loadPlaylists()).layout,
+      PlaylistLayout.grid,
+    );
+    expect(find.byKey(ValueKey('playlist-row-${item.id}')), findsNothing);
+    expect(card.hitTestable(at: const Alignment(0, -.5)), findsOneWidget);
+    expect(otherCard.hitTestable(), findsOneWidget);
+    final favoritesCard = find.byKey(const ValueKey('playlist-card-favorites'));
+    expect(favoritesCard.hitTestable(), findsOneWidget);
+    expect(
+      find.descendant(
+        of: favoritesCard,
+        matching: find.byKey(const ValueKey('favorites-heart')),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      tester.getTopLeft(favoritesCard).dy,
+      tester.getTopLeft(otherCard).dy,
+    );
+    expect(
+      tester.getTopLeft(favoritesCard).dx,
+      lessThan(tester.getTopLeft(otherCard).dx),
+    );
+    expect(
+      tester.getTopLeft(card).dy,
+      greaterThan(tester.getTopLeft(otherCard).dy),
+    );
+    expect(
+      find.byKey(const ValueKey('new-playlist')).hitTestable(),
+      findsOneWidget,
+    );
+
+    final grid = find.byKey(const PageStorageKey('playlists-grid'));
+    int columns() =>
+        (tester.widget<GridView>(grid).gridDelegate
+                as SliverGridDelegateWithFixedCrossAxisCount)
+            .crossAxisCount;
+    expect(columns(), 2);
+    await tester.ensureVisible(card);
+    await tester.pumpAndSettle();
+    expect(card.hitTestable(), findsOneWidget);
+    for (final (width, count) in [(700.0, 3), (1000.0, 4)]) {
+      tester.view.physicalSize = Size(width, 700);
+      await tester.pumpAndSettle();
+      expect(columns(), count);
+    }
+    await tester.tap(card);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('playlist-detail-cover')), findsOneWidget);
+    await tester.tap(find.byTooltip('Back to playlists'));
+    await tester.pumpAndSettle();
+    expect(card, findsOneWidget);
+    await tester.tap(listControl);
+    await tester.pumpAndSettle();
+    expect(card, findsNothing);
+    expect(find.byKey(ValueKey('playlist-row-${item.id}')), findsOneWidget);
+    expect(app.playlists.layout, PlaylistLayout.list);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('playlist list and grid restore their own scroll positions', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a]);
+    for (var i = 0; i < 24; i++) {
+      await app.playlists.createPlaylist(name: 'Playlist $i');
+    }
+    await _nav(tester, 'Playlists');
+    final list = find.byKey(const PageStorageKey('playlists-list'));
+    final grid = find.byKey(const PageStorageKey('playlists-grid'));
+    double offset(Finder view) => tester
+        .state<ScrollableState>(
+          find.descendant(of: view, matching: find.byType(Scrollable)),
+        )
+        .position
+        .pixels;
+
+    await tester.drag(list, const Offset(0, -320));
+    await tester.pumpAndSettle();
+    final listOffset = offset(list);
+    expect(listOffset, greaterThan(0));
+    await tester.tap(find.byTooltip('Grid'));
+    await tester.pumpAndSettle();
+    expect(offset(grid), 0);
+    await tester.drag(grid, const Offset(0, -500));
+    await tester.pumpAndSettle();
+    final gridOffset = offset(grid);
+    expect(gridOffset, greaterThan(0));
+    await tester.tap(find.byTooltip('List'));
+    await tester.pumpAndSettle();
+    expect(offset(list), listOffset);
+    await tester.tap(find.byTooltip('Grid'));
+    await tester.pumpAndSettle();
+    expect(offset(grid), gridOffset);
+  });
+
+  testWidgets('adds songs through the picker and plays the playlist queue', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a, b]);
+    await _nav(tester, 'Playlists');
+    await tester.tap(find.byKey(const ValueKey('new-playlist')));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byKey(const ValueKey('playlist-name')), 'Mix');
+    await tester.tap(find.byKey(const ValueKey('playlist-save')));
+    await tester.pumpAndSettle();
+    final playlist = app.playlists.playlists.single;
+    await tester.tap(find.byKey(ValueKey('playlist-row-${playlist.id}')));
+    await tester.pumpAndSettle();
+
+    final add = find.byKey(const ValueKey('playlist-add-songs'));
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final sheet = find.byKey(const ValueKey('add-songs-sheet'));
+    final apply = find.byKey(const ValueKey('add-songs-apply'));
+    final search = find.descendant(of: sheet, matching: find.byType(TextField));
+    final songA = find.byKey(ValueKey('add-song-${a.id}'));
+    final songB = find.byKey(ValueKey('add-song-${b.id}'));
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    await tester.enterText(search, b.title.toUpperCase());
+    await tester.pumpAndSettle();
+    expect(songA, findsNothing);
+    await tester.tap(songB);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    await tester.tap(songA);
+    await tester.pumpAndSettle();
+    expect(find.text('Add 2 tracks'), findsOneWidget);
+    await tester.tap(apply);
+    await tester.pumpAndSettle();
+    expect(find.byType(TrackTile), findsNWidgets(2));
+    expect(app.playlists.byId(playlist.id)?.trackIds, [a.id, b.id]);
+
+    await tester.tap(find.text('Play'));
+    await tester.pumpAndSettle();
+    expect(app.player.queueTitle, 'Playlist: Mix');
+    expect(app.player.current, a);
+    expect(app.player.queue, [a, b]);
+    await tester.tap(find.text('Shuffle'));
+    await tester.pumpAndSettle();
+    expect(app.player.shuffle, isTrue);
+    expect(app.player.baseQueue, [a, b]);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Every library track is already in this playlist.'),
+      findsOneWidget,
+    );
+    expect(songA, findsNothing);
+    expect(songB, findsNothing);
+  });
+
+  testWidgets(
+    'removes a song from one playlist while keeping the other and the library',
+    (tester) async {
+      final app = await _pumpApp(tester, [a]);
+      final first = await app.playlists.createPlaylist(name: 'One');
+      final second = await app.playlists.createPlaylist(name: 'Two');
+      await app.playlists.addTracks(first.id, [a.id]);
+      await app.playlists.addTracks(second.id, [a.id]);
+      await _nav(tester, 'Playlists');
+      await tester.tap(find.byKey(ValueKey('playlist-row-${first.id}')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TrackTile, a.title), findsOneWidget);
+      await _selectTrackAction(tester, a.title, 'Remove from playlist');
+      expect(find.text('This playlist is empty'), findsOneWidget);
+      expect(app.playlists.byId(first.id)?.trackIds, isEmpty);
+      expect(app.library.byId(a.id), a);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('playlist-row-${second.id}')));
+      await tester.pumpAndSettle();
+      expect(find.widgetWithText(TrackTile, a.title), findsOneWidget);
+      expect(app.playlists.byId(second.id)?.trackIds, [a.id]);
+    },
+  );
+
+  testWidgets('picks and removes a playlist cover', (tester) async {
+    final previousPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = _FakeCoverPicker()
+      ..cover = _PickedCover(fixtureCover);
+    addTearDown(() => FilePickerPlatform.instance = previousPicker);
+    final app = await _pumpApp(tester, [a]);
+    await _nav(tester, 'Playlists');
+    await tester.tap(find.byKey(const ValueKey('new-playlist')));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.byKey(const ValueKey('playlist-name')),
+      'Cover mix',
+    );
+    final change = find.widgetWithText(OutlinedButton, 'Change cover');
+    await tester.runAsync(() async {
+      final onPressed = tester.widget<OutlinedButton>(change).onPressed!;
+      await (onPressed as Future<void> Function())();
+    });
+    await tester.pumpAndSettle();
+    final preview = find.byKey(const ValueKey('playlist-cover-preview'));
+    expect(tester.widget<Artwork>(preview).bytes, fixtureCover);
+    final save = find.byKey(const ValueKey('playlist-save'));
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+
+    final item = app.playlists.playlists.single;
+    expect(item.coverPath, endsWith('.png'));
+    final row = find.byKey(ValueKey('playlist-row-${item.id}'));
+    expect(
+      tester
+          .widget<Artwork>(
+            find.descendant(of: row, matching: find.byType(Artwork)),
+          )
+          .path,
+      item.coverPath,
+    );
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final detail = find.byKey(const ValueKey('playlist-detail-cover'));
+    expect(
+      tester.widget<PlaylistCover>(detail).playlist.coverPath,
+      item.coverPath,
+    );
+    await tester.tap(find.byTooltip('Edit playlist'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Remove cover'));
+    await tester.pumpAndSettle();
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(app.playlists.byId(item.id)?.coverPath, isNull);
+    expect(tester.widget<PlaylistCover>(detail).playlist.coverPath, isNull);
+    expect(await app.library.store.artworkBytes(item.coverPath!), 0);
   });
 
   testWidgets(
@@ -1968,6 +2470,11 @@ void main() {
         fakeImport: true,
         onImporter: (value) => importer = value,
       );
+      final cover = await tester.runAsync(
+        () => generateYouTubeGradientCover('fresh', thumbnail: fixtureCover),
+      );
+      expect(cover, isNotNull);
+      importer.downloadCover = cover;
       final conversion = importer.conversionGate = Completer<void>();
       final preparation = importer.preparationGate = Completer<void>();
       final download = importer.downloadGate = Completer<void>();
@@ -2020,7 +2527,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(progress, findsNothing);
       expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-      expect(find.text('Fresh - Download.mp3'), findsOneWidget);
+      final pending = find.ancestor(
+        of: find.text('Fresh - Download.mp3'),
+        matching: find.byType(Card),
+      );
+      final artwork = find.descendant(
+        of: pending,
+        matching: find.byType(Artwork),
+      );
+      expect(tester.widget<Artwork>(artwork).bytes, cover);
       expect(app.library.tracks, isEmpty);
 
       await tester.enterText(field, 'https://youtu.be/fresh');
@@ -2549,7 +3064,13 @@ void main() {
           find.byTooltip(tooltip),
       ]);
       _expectSeparatedControls(tester, [
-        for (final label in ['Tracks', 'Library', 'Import', 'Settings'])
+        for (final label in [
+          'Tracks',
+          'Library',
+          'Playlists',
+          'Import',
+          'Settings',
+        ])
           _navDestination(label),
       ], gap: 8);
       await _nav(tester, 'Library');
@@ -2813,6 +3334,12 @@ void main() {
 
     expectDestination('Tracks', selected: true);
     expectDestination('Library', selected: false);
+    expectDestination('Playlists', selected: false);
+    expectDestination('Import', selected: false);
+    expect(
+      tester.getRect(indicator(2)),
+      tester.getRect(_navDestination('Playlists')),
+    );
     final tracksBounds = tester.getRect(_navDestination('Tracks'));
     expect(tracksBounds.height, 48);
     expect(tester.getRect(indicator(0)), tracksBounds);
@@ -2860,7 +3387,7 @@ void main() {
     await tester.pump();
     expectDestination('Settings', selected: true);
     expect(decoration(1).color, clear);
-    expect(decoration(3).color, palette.selection);
+    expect(decoration(4).color, palette.selection);
   });
 
   testWidgets('navbar keeps its tint when a hovered tab becomes active', (

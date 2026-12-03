@@ -170,6 +170,14 @@ class _FullPlayerPageState extends State<FullPlayerPage>
                         track == null
                             ? null
                             : () => scope.library.toggleFavorite(track.id),
+                        onStop:
+                            track != null &&
+                                (player.isSourceReady || player.isLoading)
+                            ? () {
+                                unawaited(player.stop());
+                                Navigator.pop(context);
+                              }
+                            : null,
                       ),
                       Expanded(
                         child: track == null
@@ -194,8 +202,9 @@ class _FullPlayerPageState extends State<FullPlayerPage>
   Widget _header(
     BuildContext context,
     Track? track,
-    VoidCallback? onFavorite,
-  ) => GestureDetector(
+    VoidCallback? onFavorite, {
+    required VoidCallback? onStop,
+  }) => GestureDetector(
     key: const ValueKey('full-player-header'),
     behavior: HitTestBehavior.opaque,
     onVerticalDragStart: (details) {
@@ -242,6 +251,20 @@ class _FullPlayerPageState extends State<FullPlayerPage>
                   size: 20,
                 ),
               ),
+              if (onStop != null)
+                Tooltip(
+                  message: 'Stop playback',
+                  excludeFromSemantics: true,
+                  child: IconButton(
+                    key: const ValueKey('full-player-stop'),
+                    onPressed: onStop,
+                    icon: const Icon(
+                      Icons.stop_rounded,
+                      size: 20,
+                      semanticLabel: 'Stop playback',
+                    ),
+                  ),
+                ),
             ],
           ),
           Positioned(

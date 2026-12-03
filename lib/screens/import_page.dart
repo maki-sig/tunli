@@ -358,19 +358,9 @@ class _ImportPageState extends State<ImportPage> {
                         AppSpacing.edge,
                         0,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Semantics(
-                            header: true,
-                            child: const Text('Import', style: pageTitle),
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            'Files stay on this device.',
-                            style: context.metaText,
-                          ),
-                        ],
+                      child: Semantics(
+                        header: true,
+                        child: const Text('Import', style: pageTitle),
                       ),
                     ),
                   ),

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'app.dart';
@@ -11,6 +12,7 @@ import 'playback/audio_engine.dart';
 import 'playback/media_audio_handler.dart';
 import 'playback/player_controller.dart';
 import 'state/library_controller.dart';
+import 'state/playlist_controller.dart';
 import 'state/settings_controller.dart';
 
 Future<void> main() async {
@@ -20,6 +22,8 @@ Future<void> main() async {
   await settings.load();
   final library = LibraryController(store);
   await library.load();
+  final playlists = PlaylistController(store, library);
+  await playlists.load();
   final session = Platform.isAndroid || Platform.isIOS
       ? await AudioSession.instance
       : null;
@@ -39,18 +43,40 @@ Future<void> main() async {
   if (session != null) {
     // Publish the restored queue and position before accepting remote commands.
     await AudioService.init(
-      builder: () => MediaAudioHandler(player),
+      builder: () => MediaAudioHandler(
+        player,
+        onPlaybackReleased: Platform.isAndroid ? _exitPlaybackForeground : null,
+      ),
       config: const AudioServiceConfig(
         androidNotificationChannelId: 'com.tunli.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationIcon: 'drawable/ic_stat_playback',
-        // Keep lock-screen resume eligible to request focus on Android 15+.
-        // Explicit stop or removing the app task tears down the service.
+        // Use the system media layout with standard transport controls.
+        // Keep the paused notification pinned for lock-screen resume.
+        // Stop playback in the full player clears the notification.
         androidStopForegroundOnPause: false,
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,
       ),
     );
   }
-  runApp(TunliApp(library: library, player: player, settings: settings));
+  runApp(
+    TunliApp(
+      library: library,
+      playlists: playlists,
+      player: player,
+      settings: settings,
+    ),
+  );
+}
+
+Future<void> _exitPlaybackForeground() async {
+  const channel = MethodChannel('com.tunli.playback/service');
+  try {
+    await channel.invokeMethod<void>('exitForeground');
+  } on PlatformException catch (error) {
+    debugPrint(
+      'Could not clear the Android playback notification: ${error.message}',
+    );
+  }
 }

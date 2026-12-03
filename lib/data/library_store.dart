@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import '../models/player_snapshot.dart';
+import '../models/playlist.dart';
 import '../models/track.dart';
 import 'atomic_json.dart';
 
@@ -14,6 +15,8 @@ abstract class LibraryStore {
 
   Future<List<Track>> load();
   Future<void> save(List<Track> tracks);
+  Future<PlaylistCollection> loadPlaylists();
+  Future<void> savePlaylists(PlaylistCollection collection);
   Future<PlayerSnapshot?> loadPlayer();
   Future<void> savePlayer(PlayerSnapshot snapshot);
   Future<String> copyAudio(String source, String id, String extension);
@@ -46,11 +49,11 @@ class FileLibraryStore extends LibraryStore {
       if (json['version'] != 1) throw const FormatException('Unknown schema');
       return decode(json);
     } catch (_) {
-      warnings.add(
-        name == 'library.json'
-            ? 'The saved library could not be read.'
-            : 'The saved playback state could not be read.',
-      );
+      warnings.add(switch (name) {
+        'library.json' => 'The saved library could not be read.',
+        'playlists.json' => 'The saved playlists could not be read.',
+        _ => 'The saved playback state could not be read.',
+      });
       try {
         await source.rename(
           '${file.path}.corrupt-${DateTime.now().microsecondsSinceEpoch}',
@@ -87,6 +90,52 @@ class FileLibraryStore extends LibraryStore {
     'version': 1,
     'tracks': [for (final track in tracks) track.toJson()],
   });
+
+  @override
+  Future<PlaylistCollection> loadPlaylists() =>
+      _read('playlists.json', PlaylistCollection(), (json) {
+        final values = json['playlists'] as List? ?? const [];
+        final playlists = <Playlist>[];
+        for (final value in values) {
+          if (value is! Map<String, dynamic>) continue;
+          try {
+            final playlist = Playlist.fromJson(value);
+            if (playlist.id == Playlist.favoritesId) continue;
+            final cover = _relocatedCover(playlist.coverPath);
+            playlists.add(
+              playlist.copyWith(coverPath: cover, clearCover: cover == null),
+            );
+          } on FormatException {
+            // Keep the other playlists when one entry is malformed.
+          }
+        }
+        return PlaylistCollection(
+          layout: json['layout'] == 'grid'
+              ? PlaylistLayout.grid
+              : PlaylistLayout.list,
+          playlists: playlists,
+        );
+      });
+
+  String? _relocatedCover(String? path) {
+    if (path == null) return null;
+    try {
+      return _managedPath('art', p.basename(path));
+    } on FormatException {
+      return null;
+    }
+  }
+
+  @override
+  Future<void> savePlaylists(PlaylistCollection collection) =>
+      _write('playlists.json', {
+        'version': 1,
+        'layout': collection.layout.name,
+        'playlists': [
+          for (final playlist in _userPlaylists(collection.playlists))
+            playlist.toJson(),
+        ],
+      });
 
   @override
   Future<PlayerSnapshot?> loadPlayer() =>
@@ -172,11 +221,24 @@ class FileLibraryStore extends LibraryStore {
   }
 }
 
+Iterable<Playlist> _userPlaylists(List<Playlist> playlists) => playlists.where(
+  (playlist) => !playlist.isSystem && playlist.id != Playlist.favoritesId,
+);
+
 class InMemoryLibraryStore extends LibraryStore {
-  InMemoryLibraryStore({List<Track> tracks = const [], this.snapshot})
-    : _tracks = List.of(tracks);
+  InMemoryLibraryStore({
+    List<Track> tracks = const [],
+    List<Playlist> playlists = const [],
+    PlaylistLayout playlistLayout = PlaylistLayout.list,
+    this.snapshot,
+  }) : _tracks = List.of(tracks),
+       _playlistCollection = PlaylistCollection(
+         layout: playlistLayout,
+         playlists: _userPlaylists(playlists).toList(),
+       );
 
   List<Track> _tracks;
+  PlaylistCollection _playlistCollection;
   PlayerSnapshot? snapshot;
   final _art = <String, int>{};
 
@@ -185,6 +247,15 @@ class InMemoryLibraryStore extends LibraryStore {
 
   @override
   Future<void> save(List<Track> tracks) async => _tracks = List.of(tracks);
+
+  @override
+  Future<PlaylistCollection> loadPlaylists() async => _playlistCollection;
+
+  @override
+  Future<void> savePlaylists(PlaylistCollection collection) async =>
+      _playlistCollection = collection.copyWith(
+        playlists: _userPlaylists(collection.playlists).toList(),
+      );
 
   @override
   Future<PlayerSnapshot?> loadPlayer() async => snapshot;

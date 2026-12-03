@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/foundation.dart';
 
@@ -6,13 +8,14 @@ import '../models/track.dart';
 import 'player_controller.dart';
 
 class MediaAudioHandler extends BaseAudioHandler {
-  MediaAudioHandler(this._player) {
+  MediaAudioHandler(this._player, {this._onPlaybackReleased}) {
     _player.addListener(_publish);
     _player.positionChanges.addListener(_onPosition);
     _publish();
   }
 
   final PlayerController _player;
+  final Future<void> Function()? _onPlaybackReleased;
   final _positionInterval = Stopwatch()..start();
   List<Track> _lastQueue = const [];
   Track? _lastTrack;
@@ -90,6 +93,9 @@ class MediaAudioHandler extends BaseAudioHandler {
 
     final hasTrack = track != null;
     final playing = hasTrack && _player.isPlaying;
+    final released =
+        !hasTrack &&
+        playbackState.value.processingState != AudioProcessingState.idle;
     playbackState.add(
       PlaybackState(
         processingState: !hasTrack
@@ -103,23 +109,9 @@ class MediaAudioHandler extends BaseAudioHandler {
                 MediaControl.skipToPrevious,
                 playing ? MediaControl.pause : MediaControl.play,
                 MediaControl.skipToNext,
-                MediaControl.stop,
               ]
             : const [],
-        androidCompactActionIndices: hasTrack ? const [0, 1, 2] : null,
-        systemActions: {
-          if (_player.canSeek) ...{
-            MediaAction.seek,
-            MediaAction.fastForward,
-            MediaAction.rewind,
-          },
-          if (hasTrack) ...{
-            MediaAction.setSpeed,
-            MediaAction.setShuffleMode,
-            MediaAction.setRepeatMode,
-            MediaAction.skipToQueueItem,
-          },
-        },
+        systemActions: {if (_player.canSeek) MediaAction.seek},
         updatePosition: hasTrack ? _player.position : Duration.zero,
         speed: _player.speed,
         queueIndex: hasTrack ? _player.currentIndex : null,
@@ -133,6 +125,10 @@ class MediaAudioHandler extends BaseAudioHandler {
         },
       ),
     );
+    final onPlaybackReleased = _onPlaybackReleased;
+    if (released && onPlaybackReleased != null) {
+      unawaited(onPlaybackReleased());
+    }
     _positionInterval.reset();
   }
 

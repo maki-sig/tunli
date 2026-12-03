@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:path/path.dart' as p;
 
 import '../core/constants.dart';
+import '../core/youtube_gradient_cover.dart';
 import '../models/track.dart';
 import '../state/library_controller.dart';
 import 'metadata_service.dart';
@@ -155,7 +156,17 @@ class ImportService {
           );
         }
         item.tags = item.tags!.withAlbum('YouTube');
-        item.art = await downloader.thumbnail(info);
+        Uint8List? thumbnail;
+        try {
+          thumbnail = (await downloader.thumbnail(info))?.bytes;
+        } catch (_) {
+          // The video ID seeds the cover if the thumbnail is unavailable.
+        }
+        final cover = await generateYouTubeGradientCover(
+          info.videoId,
+          thumbnail: thumbnail,
+        );
+        if (cover != null) item.art = (bytes: cover, extension: 'png');
         return item;
       } catch (_) {
         await item.release();

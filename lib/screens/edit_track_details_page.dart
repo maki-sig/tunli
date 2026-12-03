@@ -1,12 +1,7 @@
-import 'dart:typed_data';
-import 'dart:ui' as ui;
-
-import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../core/artwork_format.dart';
-import '../core/constants.dart';
+import '../core/artwork_picker.dart';
 import '../core/theme.dart';
 import '../models/track.dart';
 import '../widgets/artwork.dart';
@@ -190,41 +185,10 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
       _coverError = null;
     });
     try {
-      final file = await FilePicker.pickFile(
-        type: FileType.custom,
-        allowedExtensions: const ['jpg', 'jpeg', 'png'],
-      );
-      if (file == null || !mounted) return;
-      final bytes = BytesBuilder(copy: false);
-      if ((file.lengthSync() ?? 0) > artworkLimit) {
-        throw const FormatException('Choose a cover up to 5 MB.');
-      }
-      await for (final chunk in file.readAsByteStream()) {
-        if (!mounted) return;
-        if (bytes.length + chunk.length > artworkLimit) {
-          throw const FormatException('Choose a cover up to 5 MB.');
-        }
-        bytes.add(chunk);
-      }
-      final data = bytes.takeBytes();
-      final extension = artworkExtension(data);
-      if (extension == null) {
-        throw const FormatException('Choose a valid JPG or PNG.');
-      }
-      final codec = await ui.instantiateImageCodec(
-        data,
-        targetWidth: 96,
-        targetHeight: 96,
-        allowUpscaling: false,
-      );
-      try {
-        (await codec.getNextFrame()).image.dispose();
-      } finally {
-        codec.dispose();
-      }
-      if (!mounted) return;
+      final cover = await pickArtwork();
+      if (!mounted || cover == null) return;
       setState(() {
-        _cover = (bytes: data, extension: extension);
+        _cover = cover;
         _removeArt = false;
       });
     } on FormatException catch (error) {

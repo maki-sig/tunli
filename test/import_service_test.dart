@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:tunli/core/artwork_format.dart';
+import 'package:tunli/core/youtube_gradient_cover.dart';
 import 'package:tunli/data/import_service.dart';
 import 'package:tunli/data/library_store.dart';
 import 'package:tunli/data/metadata_service.dart';
@@ -13,6 +15,7 @@ import 'package:tunli/state/library_controller.dart';
 import 'support/wave_fixture.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late Directory sandbox;
   late Directory support;
   late FileLibraryStore store;
@@ -182,7 +185,14 @@ void main() {
       expect(item.tags?.duration, const Duration(seconds: 2));
       expect(item.size, await source.length());
       expect(item.fingerprint, 'yt:example');
-      expect(item.art?.bytes, fixtureCover);
+      final gradient = item.art!;
+      expect(gradient.extension, 'png');
+      expect(artworkExtension(gradient.bytes), 'png');
+      expect(gradient.bytes, isNot(equals(fixtureCover)));
+      expect(
+        gradient.bytes,
+        await generateYouTubeGradientCover('example', thumbnail: fixtureCover),
+      );
       expect(progress.map((entry) => entry.phase), [
         YouTubeDownloadPhase.converting,
         YouTubeDownloadPhase.preparing,
@@ -196,7 +206,7 @@ void main() {
       expect(item.status, ImportStatus.done);
       final saved = (await store.load()).single;
       expect(saved.sourceFingerprint, 'yt:example');
-      expect(await File(saved.artPath!).readAsBytes(), fixtureCover);
+      expect(await File(saved.artPath!).readAsBytes(), gradient.bytes);
       expect(
         await File(saved.filePath).readAsBytes(),
         await source.readAsBytes(),
@@ -219,7 +229,7 @@ void main() {
   );
 
   test(
-    'YouTube stages without thumbnail and releases the file when discarded',
+    'YouTube stages a fallback cover and releases the file when discarded',
     () async {
       final source = await writeTestWave(
         File(p.join(sandbox.path, 'fixture.wav')),
@@ -248,11 +258,41 @@ void main() {
         },
       );
       expect(preparation, [null, closeTo(250 / 450, 0.001), 1.0]);
-      expect(item.art, isNull);
+      expect(item.art?.extension, 'png');
+      expect(artworkExtension(item.art!.bytes), 'png');
       await item.release();
       expect(await downloader.target.parent.exists(), isFalse);
     },
   );
+
+  for (final remove in [false, true]) {
+    test(
+      'YouTube import respects cover ${remove ? 'removal' : 'replacement'}',
+      () async {
+        final source = await writeTestWave(
+          File(p.join(sandbox.path, 'tagged.wav')),
+          title: 'Original',
+        );
+        final downloader = _FakeYouTubeDownloader(await source.readAsBytes());
+        addTearDown(downloader.close);
+        importer = ImportService(library, downloader: downloader);
+        final item = await importer.downloadYouTube(_youtubeUrl);
+        addTearDown(item.release);
+        expect(item.art, isNotNull);
+        item.art = remove ? null : (bytes: fixtureCover, extension: 'png');
+        item.artCleared = remove;
+        await importer.importOne(item);
+        expect(item.status, ImportStatus.done);
+
+        final saved = (await store.load()).single;
+        if (remove) {
+          expect(saved.artPath, isNull);
+        } else {
+          expect(await File(saved.artPath!).readAsBytes(), fixtureCover);
+        }
+      },
+    );
+  }
 
   test(
     'YouTube cleans staging after an empty file or interrupted download',

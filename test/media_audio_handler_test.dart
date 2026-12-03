@@ -59,14 +59,13 @@ void main() {
 
       await Future.wait([handler.play(), handler.play()]);
       expect(engine.playCalls, 1);
-      expect(
-        handler.playbackState.value.controls,
-        contains(MediaControl.pause),
-      );
-      expect(
-        handler.playbackState.value.systemActions,
-        contains(MediaAction.seek),
-      );
+      expect(handler.playbackState.value.controls, [
+        MediaControl.skipToPrevious,
+        MediaControl.pause,
+        MediaControl.skipToNext,
+      ]);
+      expect(handler.playbackState.value.androidCompactActionIndices, isNull);
+      expect(handler.playbackState.value.systemActions, {MediaAction.seek});
 
       await player.seek(const Duration(seconds: 20));
       expect(
@@ -86,7 +85,60 @@ void main() {
       await Future.wait([handler.pause(), handler.pause()]);
       expect(engine.pauseCalls, 1);
       expect(handler.playbackState.value.playing, isFalse);
-      expect(handler.playbackState.value.controls, contains(MediaControl.play));
+      expect(handler.playbackState.value.controls, [
+        MediaControl.skipToPrevious,
+        MediaControl.play,
+        MediaControl.skipToNext,
+      ]);
+      expect(handler.playbackState.value.systemActions, {MediaAction.seek});
+    },
+  );
+
+  test('advertises seek only after the active source has a duration', () async {
+    final track = testTrack('unknown-length', seconds: 0);
+    await library.add(track);
+    final handler = MediaAudioHandler(player);
+    expect(handler.playbackState.value.controls, isEmpty);
+    expect(handler.playbackState.value.systemActions, isEmpty);
+
+    await player.playTrack(track, sourceQueue: [track], queueTitle: 'Tracks');
+    expect(player.isPlaying, isTrue);
+    expect(handler.playbackState.value.systemActions, isEmpty);
+
+    engine.durations.add(const Duration(seconds: 5));
+    expect(handler.playbackState.value.systemActions, {MediaAction.seek});
+    await handler.stop();
+    expect(handler.playbackState.value.controls, isEmpty);
+    expect(handler.playbackState.value.systemActions, isEmpty);
+    expect(
+      handler.playbackState.value.processingState,
+      AudioProcessingState.idle,
+    );
+  });
+
+  test(
+    'requests foreground cleanup only when the source is released',
+    () async {
+      var releases = 0;
+      final handler = MediaAudioHandler(
+        player,
+        onPlaybackReleased: () async {
+          releases++;
+        },
+      );
+      expect(releases, 0);
+
+      await player.playTrack(first, sourceQueue: tracks, queueTitle: 'Tracks');
+      await handler.pause();
+      expect(releases, 0);
+
+      await player.stop();
+      await player.stop();
+      expect(releases, 1);
+
+      await handler.play();
+      await handler.onTaskRemoved();
+      expect(releases, 2);
     },
   );
 

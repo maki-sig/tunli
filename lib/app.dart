@@ -9,12 +9,14 @@ import 'data/import_service.dart';
 import 'playback/player_controller.dart';
 import 'screens/home_shell.dart';
 import 'state/library_controller.dart';
+import 'state/playlist_controller.dart';
 import 'state/settings_controller.dart';
 
 class TunliApp extends StatefulWidget {
   const TunliApp({
     super.key,
     required this.library,
+    required this.playlists,
     required this.player,
     required this.settings,
     this.importer,
@@ -22,6 +24,7 @@ class TunliApp extends StatefulWidget {
   });
 
   final LibraryController library;
+  final PlaylistController playlists;
   final PlayerController player;
   final SettingsController settings;
   final ImportService? importer;
@@ -42,6 +45,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.library.addListener(_showMessages);
+    widget.playlists.addListener(_showMessages);
     widget.player.addListener(_showMessages);
     _showMessages();
   }
@@ -50,6 +54,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     final messages = [
       ...widget.library.store.warnings,
       ?widget.library.takeWarning(),
+      ?widget.playlists.takeWarning(),
       ?widget.player.takeError(),
     ];
     widget.library.store.warnings.clear();
@@ -74,7 +79,9 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     widget.player.removeListener(_showMessages);
     widget.library.removeListener(_showMessages);
+    widget.playlists.removeListener(_showMessages);
     widget.player.dispose();
+    widget.playlists.dispose();
     widget.library.dispose();
     widget.settings.dispose();
     super.dispose();
@@ -83,6 +90,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) => AppScope(
     library: widget.library,
+    playlists: widget.playlists,
     player: widget.player,
     importer: _importer,
     settings: widget.settings,
