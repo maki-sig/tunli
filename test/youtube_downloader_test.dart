@@ -49,6 +49,59 @@ void main() {
     },
   );
 
+  test(
+    'normalizes mobile and music hosts and preserves the rest of the URL',
+    () {
+      for (final host in [
+        'm.youtube.com',
+        'music.youtube.com',
+        'www.m.youtube.com',
+        'www.music.youtube.com',
+      ]) {
+        expect(
+          YouTubeDownloader.normalizeUrl(
+            ' https://$host/watch?v=example&si=a%2Fb&t=42#chapters ',
+          ),
+          'https://www.youtube.com/watch?v=example&si=a%2Fb&t=42#chapters',
+          reason: host,
+        );
+      }
+      expect(
+        YouTubeDownloader.normalizeUrl(
+          'http://m.youtube.com/shorts/example?t=5',
+        ),
+        'http://www.youtube.com/shorts/example?t=5',
+      );
+
+      for (final url in [
+        _url,
+        'https://youtu.be/example?t=5',
+        'https://youtube.com/watch?v=example',
+        'https://studio.youtube.com/video/example/edit',
+        'https://music.youtube.com.example.com/watch?v=example',
+        'https://[bad',
+      ]) {
+        expect(YouTubeDownloader.normalizeUrl('  $url  '), url, reason: url);
+      }
+    },
+  );
+
+  test('convert sends the normalized music URL to the provider', () async {
+    final downloader = useClient(
+      MockClient((request) async {
+        expect(request.bodyFields, {
+          'youtube_url': 'https://www.youtube.com/watch?v=example&si=abc',
+          'quality': '320',
+        });
+        return http.Response.bytes(utf8.encode(jsonEncode(body)), 200);
+      }),
+    );
+    final info = await downloader.convert(
+      'https://music.youtube.com/watch?v=example&si=abc',
+    );
+    expect(info.videoId, _info.videoId);
+  });
+
   for (final (name, status, payload, message) in [
     (
       'provider message',
@@ -107,6 +160,9 @@ void main() {
       'https://youtu.be/example',
       'https://youtube.com/shorts/example',
       'https://music.youtube.com/watch?v=example',
+      'https://m.youtube.com/watch?v=example',
+      'https://www.m.youtube.com/watch?v=example',
+      'https://www.music.youtube.com/watch?v=example',
     ]) {
       expect(YouTubeDownloader.isYouTubeUrl(url), isTrue, reason: url);
     }

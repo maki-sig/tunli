@@ -91,22 +91,14 @@ String? _nonEmpty(String? value) {
   return trimmed == null || trimmed.isEmpty ? null : trimmed;
 }
 
-({String title, String artist}) _filenameLabels(
-  String cleaned,
-  String? parent,
-) {
+({String title, String artist}) _filenameLabels(String cleaned) {
   final split = splitFilenameLabels(cleaned);
   if (split == null) {
     return (title: cleaned, artist: 'Unknown artist');
   }
 
   final (:left, :right) = split;
-  final folder = parent?.trim().toLowerCase();
-  if (folder == left.toLowerCase() && folder != right.toLowerCase()) {
-    return (title: right, artist: left);
-  }
-
-  return (title: left, artist: right);
+  return (title: right, artist: left);
 }
 
 TrackMetadata _readTags((String, String, bool) input) {
@@ -122,7 +114,7 @@ TrackMetadata _readTags((String, String, bool) input) {
   final tagDuration = tags?.duration ?? Duration.zero;
   final taggedTitle = _nonEmpty(tags?.title);
   final taggedArtist = _nonEmpty(tags?.artist);
-  final labels = _filenameLabels(cleanFilenameLabels(basename), parent);
+  final labels = _filenameLabels(cleanFilenameLabels(basename));
 
   return TrackMetadata(
     title:

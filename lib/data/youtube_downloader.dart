@@ -78,17 +78,33 @@ class YouTubeDownloader {
             host.endsWith('.youtube.com'));
   }
 
+  static String normalizeUrl(String value) {
+    final raw = value.trim();
+    final uri = Uri.tryParse(raw);
+    if (uri == null) return raw;
+
+    return switch (uri.host.toLowerCase()) {
+      'm.youtube.com' ||
+      'music.youtube.com' ||
+      'www.m.youtube.com' ||
+      'www.music.youtube.com' =>
+        uri.replace(host: 'www.youtube.com').toString(),
+      _ => raw,
+    };
+  }
+
   Future<YouTubeTrackInfo> convert(
     String url, {
     String quality = youTubeAudioQuality,
   }) async {
-    if (!isYouTubeUrl(url)) {
+    final normalized = normalizeUrl(url);
+    if (!isYouTubeUrl(normalized)) {
       throw const YouTubeDownloadException('Enter a valid YouTube link.');
     }
     final request = http.Request('POST', Uri.parse(youTubeConvertEndpoint))
       ..followRedirects = false
       ..headers['accept'] = 'application/json'
-      ..bodyFields = {'youtube_url': url.trim(), 'quality': quality};
+      ..bodyFields = {'youtube_url': normalized, 'quality': quality};
     final response = await _client
         .send(request)
         .then(http.Response.fromStream)

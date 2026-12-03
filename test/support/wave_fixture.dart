@@ -10,6 +10,7 @@ final fixtureCover = base64Decode(
 Future<File> writeTestWave(
   File file, {
   String? title,
+  String? artist = 'Fixture Artist',
   int seconds = 2,
   int frequency = 440,
 }) {
@@ -35,7 +36,7 @@ Future<File> writeTestWave(
   if (title != null) {
     final info = {
       'INAM': title,
-      'IART': 'Fixture Artist',
+      'IART': ?artist,
       'IPRD': 'Fixture Album',
       'IGNR': 'Test Genre',
       'ITRK': '2',

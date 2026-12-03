@@ -177,7 +177,7 @@ void main() {
       );
       addTearDown(item.release);
       expect(item.status, ImportStatus.ready);
-      expect(item.name, 'Latest Song - Atlas.mp3');
+      expect(item.name, 'Atlas - Latest Song.mp3');
       expect(item.tags?.title, 'Latest Song');
       expect(item.tags?.artist, 'Atlas');
       expect(item.tags?.labelsFromFilename, isTrue);
@@ -314,9 +314,29 @@ void main() {
     },
   );
 
+  test(
+    'an embedded title keeps priority when the artist comes from the filename',
+    () async {
+      const name = 'Atlas - Filename Title.wav';
+      final source = await writeTestWave(
+        File(p.join(sandbox.path, name)),
+        title: 'Embedded Title',
+        artist: null,
+      );
+      final tags = await const MetadataService().read(
+        source.path,
+        name,
+        desktop: false,
+      );
+      expect(tags.title, 'Embedded Title');
+      expect(tags.artist, 'Atlas');
+      expect(tags.labelsFromFilename, isTrue);
+    },
+  );
+
   test('untagged audio uses filename and parent folder fallbacks', () async {
     final source = await writeTestWave(
-      File(p.join(sandbox.path, '07. Last_Song - Atlas.wav')),
+      File(p.join(sandbox.path, '07. Atlas - Last_Song.wav')),
     );
     final tags = await const MetadataService().read(
       source.path,
@@ -340,18 +360,21 @@ void main() {
   });
 
   test(
-    'filename labels use title first unless the parent matches the artist',
+    'filename labels use artist first across folders and keep extra separators',
     () async {
       final artistFolder = await Directory(p.join(sandbox.path, 'Atlas'))
           .create();
       for (final (folder, name, title, artist) in [
         (
           sandbox,
-          'Fragile - Tatsuro Yamashita.wav',
+          'Tatsuro Yamashita - Fragile.wav',
           'Fragile',
           'Tatsuro Yamashita',
         ),
         (artistFolder, '07. Atlas - Last_Song.wav', 'Last Song', 'Atlas'),
+        (artistFolder, 'Mira - Atlas.wav', 'Atlas', 'Mira'),
+        (sandbox, 'Atlas - Song - Live.wav', 'Song - Live', 'Atlas'),
+        (sandbox, 'Last_Song.wav', 'Last Song', 'Unknown artist'),
       ]) {
         final source = await writeTestWave(File(p.join(folder.path, name)));
         final tags = await const MetadataService().read(
@@ -423,7 +446,7 @@ class _FakeYouTubeDownloader extends YouTubeDownloader {
     expect(url, _youtubeUrl);
     return const YouTubeTrackInfo(
       videoId: 'example',
-      title: 'Latest Song - Atlas',
+      title: 'Atlas - Latest Song',
       pageUrl: 'https://provider.example/latest.html',
     );
   }
