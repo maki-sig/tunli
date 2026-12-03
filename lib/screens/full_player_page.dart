@@ -10,6 +10,7 @@ import '../core/theme.dart';
 import '../models/player_snapshot.dart';
 import '../models/track.dart';
 import '../playback/player_controller.dart';
+import '../state/player_lyrics_session.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/equalizer_sheet.dart';
@@ -179,7 +180,11 @@ class _FullPlayerPageState extends State<FullPlayerPage>
                                 title: 'Nothing is playing',
                                 message: 'Choose a track to start listening.',
                               )
-                            : _contents(player, track),
+                            : _contents(
+                                player,
+                                track,
+                                scope.playerLyrics.forTrack(track),
+                              ),
                       ),
                     ],
                   );
@@ -264,7 +269,11 @@ class _FullPlayerPageState extends State<FullPlayerPage>
     ),
   );
 
-  Widget _contents(PlayerController player, Track track) => LayoutBuilder(
+  Widget _contents(
+    PlayerController player,
+    Track track,
+    TrackLyricsState lyrics,
+  ) => LayoutBuilder(
     builder: (context, size) {
       final sideBySide =
           size.maxWidth >= 760 ||
@@ -282,6 +291,7 @@ class _FullPlayerPageState extends State<FullPlayerPage>
       final nowPlaying = _PlayerBody(
         key: ValueKey(track.id),
         player: player,
+        lyrics: lyrics,
         track: track,
         onShare: widget.onShare,
         artworkSize: math.min(
@@ -336,6 +346,7 @@ class _PlayerBody extends StatefulWidget {
     super.key,
     required this.player,
     required this.track,
+    required this.lyrics,
     required this.onShare,
     required this.artworkSize,
     required this.compact,
@@ -344,6 +355,7 @@ class _PlayerBody extends StatefulWidget {
 
   final PlayerController player;
   final Track track;
+  final TrackLyricsState lyrics;
   final Future<void> Function(BuildContext, Track) onShare;
   final double artworkSize;
   final bool compact;
@@ -355,7 +367,9 @@ class _PlayerBody extends StatefulWidget {
 
 class _PlayerBodyState extends State<_PlayerBody> {
   final _preview = ValueNotifier<double?>(null);
-  bool _showLyrics = false;
+  late bool _lyricsOpened = widget.lyrics.showLyrics;
+
+  bool get _showLyrics => widget.lyrics.showLyrics;
 
   @override
   void dispose() {
@@ -380,20 +394,36 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final speedLabel = formatPlaybackSpeed(player.speed);
     final repeat = player.repeat;
     final library = AppScope.of(context).library;
-    final coverSlot = _showLyrics
-        ? LyricsPanel(
-            key: ValueKey('lyrics-${track.id}'),
-            track: track,
-            player: player,
-            library: library,
-            size: size,
-          )
-        : Artwork(
-            key: const ValueKey('full-player-artwork'),
-            label: track.album,
-            size: size,
-            path: track.artPath,
-          );
+    final coverSlot = SizedBox.square(
+      dimension: size,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Visibility(
+            visible: !_showLyrics,
+            child: Artwork(
+              key: const ValueKey('full-player-artwork'),
+              label: track.album,
+              size: size,
+              path: track.artPath,
+            ),
+          ),
+          if (_lyricsOpened)
+            Visibility(
+              visible: _showLyrics,
+              maintainState: true,
+              child: LyricsPanel(
+                key: ObjectKey(widget.lyrics),
+                session: widget.lyrics,
+                track: track,
+                player: player,
+                library: library,
+                size: size,
+              ),
+            ),
+        ],
+      ),
+    );
     Duration fromProgress(double value) => Duration(
       microseconds: (player.duration.inMicroseconds * value).round(),
     );
@@ -504,7 +534,10 @@ class _PlayerBodyState extends State<_PlayerBody> {
                   icon: Icons.lyrics_rounded,
                   tooltip: _showLyrics ? 'Hide lyrics' : 'Lyrics',
                   toggled: _showLyrics,
-                  onPressed: (_) => setState(() => _showLyrics = !_showLyrics),
+                  onPressed: (_) => setState(() {
+                    widget.lyrics.showLyrics = !_showLyrics;
+                    _lyricsOpened = true;
+                  }),
                 ),
                 _PlayerAction(
                   key: const ValueKey('full-player-share'),

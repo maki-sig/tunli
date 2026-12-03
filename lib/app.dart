@@ -9,6 +9,7 @@ import 'data/import_service.dart';
 import 'playback/player_controller.dart';
 import 'screens/home_shell.dart';
 import 'state/library_controller.dart';
+import 'state/player_lyrics_session.dart';
 import 'state/playlist_controller.dart';
 import 'state/settings_controller.dart';
 
@@ -36,6 +37,7 @@ class TunliApp extends StatefulWidget {
 
 class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
+  final _playerLyrics = PlayerLyricsSession();
   late final _importer = widget.importer ?? ImportService(widget.library);
   late final _lightTheme = buildLightTheme();
   late final _darkTheme = buildDarkTheme();
@@ -51,6 +53,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   }
 
   void _showMessages() {
+    _playerLyrics.updateTrack(widget.player.current);
     final messages = [
       ...widget.library.store.warnings,
       ?widget.library.takeWarning(),
@@ -93,6 +96,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     playlists: widget.playlists,
     player: widget.player,
     importer: _importer,
+    playerLyrics: _playerLyrics,
     settings: widget.settings,
     child: ValueListenableBuilder<ThemeMode>(
       valueListenable: widget.settings.themeModeChanges,

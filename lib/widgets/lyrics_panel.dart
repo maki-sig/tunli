@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/rendering.dart' show RenderSliverList, ScrollDirection;
 import 'package:material_ui/material_ui.dart';
 
 import '../core/lyrics.dart';
@@ -10,6 +10,7 @@ import '../core/theme.dart';
 import '../models/track.dart';
 import '../playback/player_controller.dart';
 import '../state/library_controller.dart';
+import '../state/player_lyrics_session.dart';
 
 class LyricsPanel extends StatefulWidget {
   const LyricsPanel({
@@ -17,12 +18,14 @@ class LyricsPanel extends StatefulWidget {
     required this.track,
     required this.player,
     required this.library,
+    required this.session,
     required this.size,
   });
 
   final Track track;
   final PlayerController player;
   final LibraryController library;
+  final TrackLyricsState session;
   final double size;
 
   @override
@@ -30,23 +33,14 @@ class LyricsPanel extends StatefulWidget {
 }
 
 class _LyricsPanelState extends State<LyricsPanel> {
-  late Future<Lyrics?> _lyrics;
+  late final Future<Lyrics?> _lyrics = widget.session.load(_load);
+  ScrollController? _plainScroll;
   bool _busy = false;
 
   @override
-  void initState() {
-    super.initState();
-    _lyrics = _load();
-  }
-
-  @override
-  void didUpdateWidget(LyricsPanel oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.track.lyricsPath != widget.track.lyricsPath ||
-        oldWidget.track.id != widget.track.id ||
-        oldWidget.library != widget.library) {
-      _lyrics = _load();
-    }
+  void dispose() {
+    _plainScroll?.dispose();
+    super.dispose();
   }
 
   Future<Lyrics?> _load() async {
@@ -96,7 +90,19 @@ class _LyricsPanelState extends State<LyricsPanel> {
           side: BorderSide(color: palette.line),
         ),
         clipBehavior: Clip.antiAlias,
-        child: _content(context, inset, compact),
+        child: NotificationListener<ScrollUpdateNotification>(
+          onNotification: (notification) {
+            if (notification.depth == 0) {
+              final metrics = notification.metrics;
+              widget.session.scrollOffset = metrics.pixels.clamp(
+                metrics.minScrollExtent,
+                metrics.maxScrollExtent,
+              );
+            }
+            return false;
+          },
+          child: _content(context, inset, compact),
+        ),
       ),
     );
   }
@@ -118,12 +124,17 @@ class _LyricsPanelState extends State<LyricsPanel> {
         if (lyrics.synced) {
           return _SyncedLyrics(
             lyrics: lyrics,
+            session: widget.session,
             player: widget.player,
             size: widget.size,
             inset: inset,
           );
         }
         return SingleChildScrollView(
+          controller: _plainScroll ??= ScrollController(
+            initialScrollOffset: widget.session.scrollOffset,
+            keepScrollOffset: false,
+          ),
           primary: false,
           padding: EdgeInsets.all(inset),
           child: Text(
@@ -211,12 +222,14 @@ class _LyricsProgress extends StatelessWidget {
 class _SyncedLyrics extends StatefulWidget {
   const _SyncedLyrics({
     required this.lyrics,
+    required this.session,
     required this.player,
     required this.size,
     required this.inset,
   });
 
   final Lyrics lyrics;
+  final TrackLyricsState session;
   final PlayerController player;
   final double size;
   final double inset;
@@ -233,9 +246,16 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
   );
   static const _inactiveScale = 12 / 18;
 
-  final _scroll = ScrollController();
+  late final _scroll = ScrollController(
+    initialScrollOffset: widget.session.scrollOffset,
+    keepScrollOffset: false,
+  );
+  final _lineKeys = <int, GlobalKey>{};
+  final _lineListKey = GlobalKey();
   int _active = -1;
-  bool _followActive = true;
+  bool get _followActive => widget.session.followActive;
+  bool _positioning = false;
+  bool _tickersEnabled = true;
   int _scrollRequest = 0;
 
   @override
@@ -243,7 +263,18 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
     super.initState();
     widget.player.positionChanges.addListener(_onPosition);
     _active = widget.lyrics.activeIndex(widget.player.position);
+    _positioning = _followActive && _active >= 0;
     _scheduleScroll();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final tickersEnabled = TickerMode.valuesOf(context).enabled;
+    if (_tickersEnabled == tickersEnabled) return;
+    _tickersEnabled = tickersEnabled;
+    // Finish following offstage even when the visibility wrapper mutes tickers.
+    if (!tickersEnabled) _scheduleScroll();
   }
 
   @override
@@ -255,7 +286,7 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
     }
     if (oldWidget.lyrics != widget.lyrics ||
         oldWidget.player != widget.player) {
-      _followActive = true;
+      widget.session.followActive = true;
       _active = widget.lyrics.activeIndex(widget.player.position);
       _scheduleScroll();
     }
@@ -277,66 +308,87 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
 
   void _resumeFollow() {
     setState(() {
-      _followActive = true;
+      widget.session.followActive = true;
       _active = widget.lyrics.activeIndex(widget.player.position);
     });
-    _scheduleScroll(includeStart: true);
+    _scheduleScroll();
   }
 
-  void _scheduleScroll({bool includeStart = false}) {
+  void _scheduleScroll() {
     final request = ++_scrollRequest;
     final index = _active;
-    if (!_followActive || (index < 0 && !includeStart)) return;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || request != _scrollRequest || !_scroll.hasClients) return;
-      unawaited(_centerLine(index, request));
+    if (!_followActive) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await _scrollToActive(index, request);
+      if (mounted && request == _scrollRequest && _positioning) {
+        setState(() => _positioning = false);
+      }
     });
   }
 
-  Future<void> _centerLine(int index, int request) async {
-    final duration = MediaQuery.disableAnimationsOf(context)
-        ? Duration.zero
-        : const Duration(milliseconds: 200);
-    const curve = Curves.easeOut;
-    final position = _scroll.position;
-    final target = index < 0 ? null : widget.lyrics.lines[index];
-    final render = target == null
-        ? null
-        : GlobalObjectKey(target).currentContext?.findRenderObject();
-    if (render != null && render.attached) {
-      await position.ensureVisible(
-        render,
-        alignment: .5,
-        duration: duration,
-        curve: curve,
-      );
+  Future<void> _scrollToActive(int index, int request) async {
+    if (!mounted || request != _scrollRequest || !_scroll.hasClients) return;
+    if (index < 0) {
+      _scroll.jumpTo(0);
       return;
     }
 
-    final rowHeight = _estimatedRowHeight(context);
-    final offset = (math.max(index, 0) * rowHeight).clamp(
-      0.0,
-      position.maxScrollExtent,
-    );
-    if (duration == Duration.zero) {
+    final lineKey = _lineKeys.putIfAbsent(index, GlobalKey.new);
+    final binding = WidgetsBinding.instance;
+    var lower = 0.0;
+    double? upper;
+    for (var attempt = 0; attempt < 24; attempt++) {
+      if (!mounted ||
+          request != _scrollRequest ||
+          !_followActive ||
+          !_scroll.hasClients) {
+        return;
+      }
+
+      final position = _scroll.position;
+      final target = lineKey.currentContext?.findRenderObject();
+      if (target != null && target.attached) {
+        await position.ensureVisible(
+          target,
+          alignment: .5,
+          duration:
+              _positioning ||
+                  !_tickersEnabled ||
+                  MediaQuery.disableAnimationsOf(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
+          curve: Curves.easeOut,
+        );
+        return;
+      }
+
+      final list =
+          _lineListKey.currentContext?.findRenderObject() as RenderSliverList?;
+      final first = list?.firstChild;
+      final last = list?.lastChild;
+      final max = position.maxScrollExtent;
+      if (list == null || first == null || last == null || max <= 0) return;
+
+      // The estimated extent can change as wrapped rows are laid out. Only
+      // narrow the search using offsets where the laid-out rows passed the target.
+      final pixels = position.pixels.clamp(0.0, max);
+      if (index < list.indexOf(first)) {
+        upper = pixels;
+      } else if (index > list.indexOf(last)) {
+        lower = pixels;
+      }
+
+      final high = math.min(upper ?? max, max);
+      final low = math.min(lower, high);
+      final proportional = index / (widget.lyrics.lines.length - 1) * max;
+      final offset = attempt == 0 && proportional > low && proportional < high
+          ? proportional
+          : low + (high - low) / 2;
+      if (offset == pixels) return;
+
       position.jumpTo(offset);
-    } else {
-      await position.animateTo(offset, duration: duration, curve: curve);
-    }
-    if (!mounted ||
-        request != _scrollRequest ||
-        !_scroll.hasClients ||
-        target == null) {
-      return;
-    }
-    final built = GlobalObjectKey(target).currentContext?.findRenderObject();
-    if (built != null && built.attached) {
-      await _scroll.position.ensureVisible(
-        built,
-        alignment: .5,
-        duration: duration,
-        curve: curve,
-      );
+      binding.ensureVisualUpdate();
+      await binding.endOfFrame;
     }
   }
 
@@ -348,14 +400,15 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final transition = MediaQuery.disableAnimationsOf(context)
+    final transition =
+        !_tickersEnabled || MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 180);
     final verticalInset = math.max(
       widget.inset,
       (widget.size - _estimatedRowHeight(context)) / 2,
     );
-    return Stack(
+    final content = Stack(
       fit: StackFit.expand,
       children: [
         NotificationListener<ScrollNotification>(
@@ -368,62 +421,74 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
                     notification.direction != ScrollDirection.idle);
             if (notification.depth == 0 && userScroll && _followActive) {
               _scrollRequest++;
-              setState(() => _followActive = false);
+              setState(() => widget.session.followActive = false);
             }
             return false;
           },
-          child: ListView.builder(
+          child: CustomScrollView(
             controller: _scroll,
-            padding: EdgeInsets.fromLTRB(
-              widget.inset,
-              verticalInset,
-              widget.inset,
-              verticalInset,
-            ),
-            itemCount: widget.lyrics.lines.length,
-            itemBuilder: (context, index) {
-              final line = widget.lyrics.lines[index];
-              final active = index == _active;
-              final distance = (index - math.max(0, _active)).abs();
-              final emphasis = active
-                  ? 1.0
-                  : switch (distance) {
-                      <= 1 => .64,
-                      2 => .55,
-                      _ => .46,
-                    };
-              return Semantics(
-                key: GlobalObjectKey(line),
-                selected: active,
-                child: InkWell(
-                  key: ValueKey('lyrics-line-$index'),
-                  onTap: widget.player.canSeek
-                      ? () => unawaited(widget.player.seek(line.time))
-                      : null,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
-                    // Keep wrapping and row height stable as the emphasis changes.
-                    child: AnimatedScale(
-                      scale: active ? 1 : _inactiveScale,
-                      duration: transition,
-                      curve: Curves.easeOut,
-                      child: AnimatedDefaultTextStyle(
-                        duration: transition,
-                        curve: Curves.easeOut,
-                        style: _lineStyle.copyWith(
-                          color: Color.lerp(
-                            palette.raised,
-                            palette.text,
-                            emphasis,
+            slivers: [
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(
+                  widget.inset,
+                  verticalInset,
+                  widget.inset,
+                  verticalInset,
+                ),
+                sliver: SliverList.builder(
+                  key: _lineListKey,
+                  itemCount: widget.lyrics.lines.length,
+                  itemBuilder: (context, index) {
+                    final line = widget.lyrics.lines[index];
+                    final active = index == _active;
+                    final distance = (index - math.max(0, _active)).abs();
+                    final emphasis = active
+                        ? 1.0
+                        : switch (distance) {
+                            <= 1 => .64,
+                            2 => .55,
+                            _ => .46,
+                          };
+                    return Semantics(
+                      key: _lineKeys.putIfAbsent(index, GlobalKey.new),
+                      selected: active,
+                      child: InkWell(
+                        key: ValueKey('lyrics-line-$index'),
+                        onTap: widget.player.canSeek
+                            ? () => unawaited(widget.player.seek(line.time))
+                            : null,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.s,
+                          ),
+                          // Keep wrapping and row height stable as the emphasis changes.
+                          child: AnimatedScale(
+                            scale: active ? 1 : _inactiveScale,
+                            duration: transition,
+                            curve: Curves.easeOut,
+                            child: AnimatedDefaultTextStyle(
+                              duration: transition,
+                              curve: Curves.easeOut,
+                              style: _lineStyle.copyWith(
+                                color: Color.lerp(
+                                  palette.raised,
+                                  palette.text,
+                                  emphasis,
+                                ),
+                              ),
+                              child: Text(
+                                line.text,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
                           ),
                         ),
-                        child: Text(line.text, textAlign: TextAlign.center),
                       ),
-                    ),
-                  ),
+                    );
+                  },
                 ),
-              );
-            },
+              ),
+            ],
           ),
         ),
         if (!_followActive)
@@ -448,6 +513,11 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
             ),
           ),
       ],
+    );
+    return Visibility(
+      visible: !_positioning,
+      maintainState: true,
+      child: content,
     );
   }
 }

@@ -472,24 +472,33 @@ void main() {
       await tester.pump();
       expect(find.byKey(const ValueKey('full-player-stop')), findsNothing);
       expect(find.bySemanticsLabel('Stop playback'), findsNothing);
+      final cover = find.byKey(const ValueKey('full-player-artwork'));
+      final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
+      final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+      final mountedPanel = find.byKey(
+        const ValueKey('full-player-lyrics-panel'),
+        skipOffstage: false,
+      );
+      expect(mountedPanel, findsNothing);
+      final coverSize = tester.getSize(cover);
+      await tester.ensureVisible(lyrics);
+      await tester.tap(lyrics);
+      await tester.pumpAndSettle();
+      expect(cover, findsNothing);
+      expect(tester.getSize(panel), coverSize);
+      expect(find.text('Lyrics not found'), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-add')), findsOneWidget);
+      expect(find.bySemanticsLabel('Add lyrics'), findsOneWidget);
+      await tester.tap(lyrics);
+      await tester.pumpAndSettle();
+      expect(cover, findsOneWidget);
+      expect(panel, findsNothing);
+      expect(mountedPanel, findsOneWidget);
+      expect(mountedPanel.hitTestable(), findsNothing);
+      expect(find.bySemanticsLabel('Add lyrics'), findsNothing);
     } finally {
       semantics.dispose();
     }
-    final cover = find.byKey(const ValueKey('full-player-artwork'));
-    final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
-    final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
-    final coverSize = tester.getSize(cover);
-    await tester.ensureVisible(lyrics);
-    await tester.tap(lyrics);
-    await tester.pumpAndSettle();
-    expect(cover, findsNothing);
-    expect(tester.getSize(panel), coverSize);
-    expect(find.text('Lyrics not found'), findsOneWidget);
-    expect(find.byKey(const ValueKey('lyrics-add')), findsOneWidget);
-    await tester.tap(lyrics);
-    await tester.pumpAndSettle();
-    expect(cover, findsOneWidget);
-    expect(panel, findsNothing);
   });
 
   testWidgets('adding synced lyrics persists the file and follows playback', (
@@ -576,6 +585,162 @@ void main() {
     expect(find.byKey(const ValueKey('full-player-artwork')), findsOneWidget);
   });
 
+  testWidgets(
+    'distant wrapped lyrics follow playback across full player reopen',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 650);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final app = await _pumpApp(tester, [a, b]);
+      final source = List.generate(96, (index) {
+        final seconds = (index % 60).toString().padLeft(2, '0');
+        final lyric = index < 32 || index >= 72
+            ? 'Line $index with a long lyric that wraps across several rows '
+                  'in the player so its height differs from the shorter lyrics.'
+            : 'Line $index';
+        final fraction = index == 0 ? '.5' : '';
+        return '[0${index ~/ 60}:$seconds$fraction] $lyric';
+      }).join('\n');
+      await app.library.setLyrics(
+        a.id,
+        bytes: Uint8List.fromList(utf8.encode(source)),
+        extension: 'lrc',
+      );
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, a.title);
+      final toggle = find.byKey(const ValueKey('full-player-lyrics'));
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+      await tester.ensureVisible(panel);
+      await tester.pumpAndSettle();
+
+      double scrollOffset() => tester
+          .widget<CustomScrollView>(
+            find.descendant(of: panel, matching: find.byType(CustomScrollView)),
+          )
+          .controller!
+          .offset;
+
+      Finder line(int index) => find.byKey(ValueKey('lyrics-line-$index'));
+      void expectCentered(int index) {
+        expect(line(index).hitTestable(), findsOneWidget);
+        expect(
+          tester.getCenter(line(index)).dy,
+          closeTo(tester.getCenter(panel).dy, 1),
+        );
+        final row = find.ancestor(
+          of: line(index),
+          matching: find.byType(Semantics),
+        );
+        expect(tester.widget<Semantics>(row.first).properties.selected, isTrue);
+      }
+
+      expect(line(90), findsNothing);
+      await app.player.seek(const Duration(seconds: 90));
+      await tester.pumpAndSettle();
+      expectCentered(90);
+
+      await app.player.seek(const Duration(seconds: 4));
+      await tester.pumpAndSettle();
+      expectCentered(4);
+
+      await app.player.seek(const Duration(seconds: 88));
+      await tester.pump();
+      await app.player.seek(const Duration(seconds: 40));
+      await tester.pumpAndSettle();
+      expectCentered(40);
+
+      await tester.drag(line(40), const Offset(0, -60));
+      await tester.pumpAndSettle();
+      final sync = find.byKey(const ValueKey('lyrics-sync-active'));
+      expect(sync.hitTestable(), findsOneWidget);
+      final offset = tester.getCenter(line(40)).dy;
+      await app.player.seek(const Duration(seconds: 90));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(line(40)).dy, offset);
+      final manualOffset = scrollOffset();
+      final close = find.byTooltip('Close player');
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+
+      await app.player.seek(const Duration(seconds: 89));
+      await _openPlayer(tester, a.title);
+      expect(panel, findsOneWidget);
+      expect(scrollOffset(), closeTo(manualOffset, .1));
+      expect(sync.hitTestable(), findsOneWidget);
+      await tester.tap(sync);
+      await tester.pumpAndSettle();
+      expectCentered(89);
+      expect(sync, findsNothing);
+
+      final header = find.byKey(const ValueKey('full-player-header'));
+      await tester.fling(header, const Offset(0, 70), 1200);
+      await tester.pumpAndSettle();
+      expect(panel, findsNothing);
+
+      await app.player.seek(const Duration(seconds: 22));
+      await tester.tap(
+        find.descendant(
+          of: find.byKey(const ValueKey('mini-player')),
+          matching: find.text(a.title),
+        ),
+      );
+      var sawCenteredLine = false;
+      final visibleLines = find
+          .byWidgetPredicate(
+            (widget) =>
+                widget is InkWell &&
+                widget.key is ValueKey<String> &&
+                (widget.key! as ValueKey<String>).value.startsWith(
+                  'lyrics-line-',
+                ),
+          )
+          .hitTestable();
+      for (var frame = 0; frame < 40; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        if (visibleLines.evaluate().isEmpty) continue;
+        expectCentered(22);
+        sawCenteredLine = true;
+        break;
+      }
+      expect(sawCenteredLine, isTrue);
+      await tester.pumpAndSettle();
+
+      await app.player.seek(Duration.zero);
+      await tester.pumpAndSettle();
+      final scrollView = tester.widget<CustomScrollView>(
+        find.descendant(of: panel, matching: find.byType(CustomScrollView)),
+      );
+      expect(scrollView.controller!.offset, 0);
+
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, a.title);
+      final cover = find.byKey(const ValueKey('full-player-artwork'));
+      expect(cover, findsOneWidget);
+      expect(panel, findsNothing);
+
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      await app.player.next();
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, b.title);
+      expect(cover, findsOneWidget);
+      expect(panel, findsNothing);
+    },
+  );
+
   testWidgets('manual lyrics scrolling pauses follow until sync is tapped', (
     tester,
   ) async {
@@ -599,8 +764,11 @@ void main() {
     final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
     await tester.ensureVisible(panel);
     await tester.pumpAndSettle();
-    final list = find.descendant(of: panel, matching: find.byType(ListView));
-    final position = tester.widget<ListView>(list).controller!.position;
+    final list = find.descendant(
+      of: panel,
+      matching: find.byType(CustomScrollView),
+    );
+    final position = tester.widget<CustomScrollView>(list).controller!.position;
     final sync = find.byKey(const ValueKey('lyrics-sync-active'));
     expect(sync, findsNothing);
     expect(position.pixels, 0);
@@ -618,6 +786,27 @@ void main() {
     await tester.pumpAndSettle();
     expect(sync, findsNothing);
     expect(position.pixels, greaterThan(0));
+
+    final cover = find.byKey(const ValueKey('full-player-artwork'));
+    final lyricsElement = tester.element(panel);
+    await tester.tap(lyrics);
+    await tester.pump();
+    expect(cover, findsOneWidget);
+    expect(panel, findsNothing);
+    app.engine.positions.add(const Duration(seconds: 10));
+    await tester.pumpAndSettle();
+
+    await tester.tap(lyrics);
+    await tester.pump();
+    expect(cover, findsNothing);
+    expect(tester.element(panel), same(lyricsElement));
+    final current = find.byKey(const ValueKey('lyrics-line-9'));
+    expect(current.hitTestable(), findsOneWidget);
+    expect(
+      tester.getCenter(current).dy,
+      closeTo(tester.getCenter(panel).dy, 1),
+    );
+    expect(sync, findsNothing);
 
     tester.binding.handlePointerEvent(
       PointerScrollEvent(
@@ -638,9 +827,18 @@ void main() {
     );
     expect(tester.widget<AnimatedScale>(emphasis).scale, 1);
 
+    await tester.tap(lyrics);
+    await tester.pump();
+    expect(panel, findsNothing);
+    expect(sync, findsNothing);
     app.engine.positions.add(const Duration(seconds: 12));
     await tester.pumpAndSettle();
+
+    await tester.tap(lyrics);
+    await tester.pump();
+    expect(tester.element(panel), same(lyricsElement));
     expect(position.pixels, manualOffset);
+    expect(sync.hitTestable(), findsOneWidget);
     final active = find.byKey(const ValueKey('lyrics-line-11'));
     await tester.tap(sync);
     await tester.pumpAndSettle();
@@ -705,8 +903,8 @@ void main() {
           Duration.zero,
         );
         final fourth = find.byKey(const ValueKey('lyrics-line-3'));
-        final list = tester.widget<ListView>(
-          find.descendant(of: panel, matching: find.byType(ListView)),
+        final list = tester.widget<CustomScrollView>(
+          find.descendant(of: panel, matching: find.byType(CustomScrollView)),
         );
         final position = list.controller!.position;
         position.jumpTo(position.maxScrollExtent);
@@ -808,7 +1006,7 @@ void main() {
       await tester.pumpAndSettle();
       expect((await app.library.store.load()).single.lyricsPath, isNull);
       expect(await app.library.store.readLyrics(attachment), isNull);
-      await openLyrics();
+      await _openPlayer(tester, a.title);
       expect(find.text('Lyrics not found'), findsOneWidget);
       expect(find.byKey(const ValueKey('lyrics-options')), findsNothing);
       expect(find.byKey(const ValueKey('lyrics-sync-active')), findsNothing);

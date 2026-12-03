@@ -1,7 +1,47 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunli/core/lyrics.dart';
+import 'package:tunli/state/player_lyrics_session.dart';
+
+import 'support/fixtures.dart';
 
 void main() {
+  test('player lyrics reuse an attachment and reset when it changes', () async {
+    final session = PlayerLyricsSession();
+    final track = testTrack('a', lyricsPath: 'first.lrc');
+    final first = session.forTrack(track)
+      ..showLyrics = true
+      ..followActive = false
+      ..scrollOffset = 440;
+    var reads = 0;
+    final initial = parseLyrics('[00:10] First');
+    Future<Lyrics?> read() async {
+      reads++;
+      return initial;
+    }
+
+    await Future.wait([first.load(read), first.load(read)]);
+    expect(await session.forTrack(track).load(read), same(initial));
+    expect(reads, 1);
+
+    final edited = track.copyWith(lyricsPath: 'edited.lrc');
+    session.updateTrack(edited);
+    final replacement = session.forTrack(edited);
+    expect(replacement.showLyrics, isTrue);
+    expect(replacement.followActive, isTrue);
+    expect(replacement.scrollOffset, 0);
+    final updated = parseLyrics('[00:10] Updated');
+    expect(await replacement.load(() async => updated), same(updated));
+
+    session.updateTrack(testTrack('b'));
+    final returned = session.forTrack(edited);
+    expect(returned.showLyrics, isFalse);
+    expect(returned.scrollOffset, 0);
+
+    returned.showLyrics = true;
+    session.updateTrack(null);
+    expect(session.forTrack(edited).showLyrics, isFalse);
+  });
+
   test('normalizes LRC, applies offsets and sorts multiple tags stably', () {
     final lyrics = parseLyrics(
       '\uFEFF[ti:Title]\r\n[ar:Artist]\r\n'
