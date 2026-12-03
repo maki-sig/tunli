@@ -18,6 +18,10 @@ class TrackTile extends StatefulWidget {
     this.removeLabel = 'Remove from library',
     this.onRemove,
     this.showRemove = true,
+    this.selected = false,
+    this.selectionMode = false,
+    this.onSelect,
+    this.onLongSelect,
   });
 
   final Track track;
@@ -25,6 +29,10 @@ class TrackTile extends StatefulWidget {
   final String removeLabel;
   final Future<void> Function()? onRemove;
   final bool showRemove;
+  final bool selected;
+  final bool selectionMode;
+  final VoidCallback? onSelect;
+  final VoidCallback? onLongSelect;
 
   @override
   State<TrackTile> createState() => _TrackTileState();
@@ -60,6 +68,7 @@ class _TrackTileState extends State<TrackTile> {
             newArtBytes: edit.newArtBytes,
             newArtExtension: edit.newArtExtension,
             removeArt: edit.removeArt,
+            removeLyricsPath: edit.removeLyricsPath,
           ),
         );
       case _TrackAction.remove:
@@ -107,100 +116,132 @@ class _TrackTileState extends State<TrackTile> {
       builder: (context, _) {
         final current = player.current?.id == track.id;
         final active = current && player.isPlaying;
-        return Material(
-          color: current
-              ? (active ? context.palette.playing : context.palette.paused)
-              : Colors.transparent,
-          child: InkWell(
-            overlayColor: context.palette.inkOverlay,
-            onTap: widget.onPlay,
-            onLongPress: () => _menu.currentState?.showButtonMenu(),
-            child: SizedBox(
-              height: 60,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.edge,
-                ),
-                child: Row(
-                  children: [
-                    Artwork(label: track.album, path: track.artPath, size: 44),
-                    const SizedBox(width: AppSpacing.m),
-                    Expanded(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            track.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: current
-                                ? titleText.copyWith(
-                                    color: context.palette.primary,
-                                  )
-                                : titleText,
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${track.artist} · ${track.album}',
-                            style: context.metaText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ],
+        final selecting = widget.selectionMode;
+        final selected = selecting && widget.selected;
+        final palette = context.palette;
+        return Semantics(
+          selected: selecting ? selected : null,
+          button: selecting ? true : null,
+          hint: selecting
+              ? (selected ? 'Deselect ${track.title}' : 'Select ${track.title}')
+              : null,
+          child: Material(
+            color: selected
+                ? palette.selection
+                : current
+                ? (active ? context.palette.playing : context.palette.paused)
+                : Colors.transparent,
+            child: InkWell(
+              overlayColor: context.palette.inkOverlay,
+              onTap: selecting ? widget.onSelect : widget.onPlay,
+              onLongPress: selecting
+                  ? widget.onSelect
+                  : widget.onLongSelect ??
+                        () => _menu.currentState?.showButtonMenu(),
+              child: SizedBox(
+                height: 60,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.edge,
+                  ),
+                  child: Row(
+                    children: [
+                      Artwork(
+                        label: track.album,
+                        path: track.artPath,
+                        size: 44,
                       ),
-                    ),
-                    PlayingIndicator(current: current, playing: active),
-                    Text(
-                      track.duration == Duration.zero
-                          ? '—'
-                          : clockTime(track.duration),
-                      style: context.metaText.copyWith(
-                        fontFeatures: tabularFigures,
+                      const SizedBox(width: AppSpacing.m),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              track.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: current
+                                  ? titleText.copyWith(
+                                      color: context.palette.primary,
+                                    )
+                                  : titleText,
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${track.artist} · ${track.album}',
+                              style: context.metaText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    PopupMenuButton<_TrackAction>(
-                      key: _menu,
-                      tooltip: 'Options for ${track.title}',
-                      icon: const Icon(Icons.more_vert, size: 20),
-                      style: ButtonStyle(
-                        foregroundColor: context.palette.mutedButtonForeground,
+                      PlayingIndicator(current: current, playing: active),
+                      Text(
+                        track.duration == Duration.zero
+                            ? '—'
+                            : clockTime(track.duration),
+                        style: context.metaText.copyWith(
+                          fontFeatures: tabularFigures,
+                        ),
                       ),
-                      padding: EdgeInsets.zero,
-                      popUpAnimationStyle: modalAnimation(context),
-                      onSelected: _select,
-                      itemBuilder: (context) => [
-                        const PopupMenuItem(
-                          value: _TrackAction.play,
-                          child: Text('Play'),
-                        ),
-                        const PopupMenuItem(
-                          value: _TrackAction.playNext,
-                          child: Text('Play next'),
-                        ),
-                        const PopupMenuItem(
-                          value: _TrackAction.queue,
-                          child: Text('Add to queue'),
-                        ),
-                        PopupMenuItem(
-                          value: _TrackAction.favorite,
-                          child: Text(
-                            track.favorite ? 'Unfavorite' : 'Favorite',
+                      const SizedBox(width: AppSpacing.xs),
+                      if (selecting)
+                        SizedBox.square(
+                          dimension: controlHeight,
+                          child: Icon(
+                            selected
+                                ? Icons.check_circle_rounded
+                                : Icons.radio_button_unchecked,
+                            size: 20,
+                            color: selected ? palette.primary : palette.muted,
                           ),
-                        ),
-                        const PopupMenuItem(
-                          value: _TrackAction.edit,
-                          child: Text('Edit'),
-                        ),
-                        if (widget.showRemove)
-                          PopupMenuItem(
-                            value: _TrackAction.remove,
-                            child: Text(widget.removeLabel),
+                        )
+                      else
+                        PopupMenuButton<_TrackAction>(
+                          key: _menu,
+                          tooltip: 'Options for ${track.title}',
+                          icon: const Icon(Icons.more_vert, size: 20),
+                          style: ButtonStyle(
+                            foregroundColor:
+                                context.palette.mutedButtonForeground,
                           ),
-                      ],
-                    ),
-                  ],
+                          padding: EdgeInsets.zero,
+                          popUpAnimationStyle: modalAnimation(context),
+                          onSelected: _select,
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: _TrackAction.play,
+                              child: Text('Play'),
+                            ),
+                            const PopupMenuItem(
+                              value: _TrackAction.playNext,
+                              child: Text('Play next'),
+                            ),
+                            const PopupMenuItem(
+                              value: _TrackAction.queue,
+                              child: Text('Add to queue'),
+                            ),
+                            PopupMenuItem(
+                              value: _TrackAction.favorite,
+                              child: Text(
+                                track.favorite ? 'Unfavorite' : 'Favorite',
+                              ),
+                            ),
+                            const PopupMenuItem(
+                              value: _TrackAction.edit,
+                              child: Text('Edit'),
+                            ),
+                            if (widget.showRemove)
+                              PopupMenuItem(
+                                value: _TrackAction.remove,
+                                child: Text(widget.removeLabel),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),

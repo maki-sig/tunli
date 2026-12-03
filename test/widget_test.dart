@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' show SemanticsAction;
 
@@ -25,6 +26,7 @@ import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/models/playlist.dart';
 import 'package:tunli/models/track.dart';
 import 'package:tunli/playback/player_controller.dart';
+import 'package:tunli/screens/edit_playlist_page.dart';
 import 'package:tunli/screens/edit_track_details_page.dart';
 import 'package:tunli/screens/full_player_page.dart';
 import 'package:tunli/screens/group_detail_page.dart';
@@ -46,6 +48,13 @@ import 'support/fixtures.dart';
 import 'support/wave_fixture.dart';
 
 class _FakeCoverPicker extends FilePickerPlatform {
+  _FakeCoverPicker({
+    this.type = FileType.custom,
+    this.extensions = const ['jpg', 'jpeg', 'png'],
+  });
+
+  final FileType type;
+  final List<String>? extensions;
   PlatformFile? cover;
 
   @override
@@ -62,20 +71,20 @@ class _FakeCoverPicker extends FilePickerPlatform {
     LinuxOptions linuxOptions = const LinuxOptions(),
     WebOptions webOptions = const WebOptions(),
   }) async {
-    expect(type, FileType.custom);
-    expect(allowedExtensions, ['jpg', 'jpeg', 'png']);
+    expect(type, this.type);
+    expect(allowedExtensions, extensions);
     return cover;
   }
 }
 
 final class _PickedCover extends PlatformFile {
-  _PickedCover(this.bytes, {this.reportedLength});
+  _PickedCover(this.bytes, {this.reportedLength, this.name = 'cover.jpg'});
 
   final Uint8List bytes;
   final int? reportedLength;
 
   @override
-  String get name => 'cover.jpg';
+  final String name;
   @override
   Uri get uri => Uri.file(name);
   @override
@@ -408,6 +417,12 @@ void _expectSeparatedControls(
   }
 }
 
+double _contrastRatio(Color first, Color second) {
+  final a = first.computeLuminance();
+  final b = second.computeLuminance();
+  return (math.max(a, b) + .05) / (math.min(a, b) + .05);
+}
+
 void main() {
   test('full-player progress track has 3:1 contrast in both themes', () {
     for (final palette in [AppPalette.dark, AppPalette.light]) {
@@ -445,42 +460,365 @@ void main() {
     genre: 'Electronic',
   );
 
-  testWidgets('Stop playback releases the session and closes the full player', (
+  testWidgets('lyrics replace the cover and the header has no Stop action', (
     tester,
   ) async {
+    await _pumpApp(tester, [a]);
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      expect(find.byKey(const ValueKey('full-player-stop')), findsNothing);
+      expect(find.bySemanticsLabel('Stop playback'), findsNothing);
+    } finally {
+      semantics.dispose();
+    }
+    final cover = find.byKey(const ValueKey('full-player-artwork'));
+    final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
+    final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+    final coverSize = tester.getSize(cover);
+    await tester.ensureVisible(lyrics);
+    await tester.tap(lyrics);
+    await tester.pumpAndSettle();
+    expect(cover, findsNothing);
+    expect(tester.getSize(panel), coverSize);
+    expect(find.text('Lyrics not found'), findsOneWidget);
+    expect(find.byKey(const ValueKey('lyrics-add')), findsOneWidget);
+    await tester.tap(lyrics);
+    await tester.pumpAndSettle();
+    expect(cover, findsOneWidget);
+    expect(panel, findsNothing);
+  });
+
+  testWidgets('adding synced lyrics persists the file and follows playback', (
+    tester,
+  ) async {
+    final originalPicker = FilePickerPlatform.instance;
+    final picker = _FakeCoverPicker(type: FileType.any, extensions: null);
+    FilePickerPlatform.instance = picker;
+    addTearDown(() => FilePickerPlatform.instance = originalPicker);
+    const source =
+        '[00:02] First lyric\n[00:10] Second lyric\n[00:20] Last lyric';
+    final bytes = Uint8List.fromList(utf8.encode(source));
+    picker.cover = _PickedCover(bytes, name: 'lyrics.csv');
     final app = await _pumpApp(tester, [a, b]);
     await tester.tap(find.text(a.title));
     await tester.pumpAndSettle();
     await _openPlayer(tester, a.title);
-    final stop = find.byKey(const ValueKey('full-player-stop'));
-
-    expect(stop.hitTestable(), findsOneWidget);
-    final semantics = tester.ensureSemantics();
-    try {
-      await tester.pump();
-      expect(find.bySemanticsLabel('Stop playback'), findsOneWidget);
-    } finally {
-      semantics.dispose();
-    }
+    final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
+    await tester.ensureVisible(lyrics);
+    await tester.tap(lyrics);
+    await tester.pumpAndSettle();
+    final add = find.byKey(const ValueKey('lyrics-add'));
+    await tester.ensureVisible(add);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('full-player-header')),
-        matching: stop,
-      ),
+      _inFullPlayer(find.text('Choose a .lrc or .txt lyrics file.')),
       findsOneWidget,
     );
-    expect(app.engine.active, isTrue);
-    await tester.tap(stop);
-    await tester.pumpAndSettle();
+    expect(await app.library.lyricsText(a.id), isNull);
 
-    expect(app.engine.active, isFalse);
-    expect(app.player.isPlaying, isFalse);
-    expect(app.player.isSourceReady, isFalse);
-    expect(app.player.queue, [a, b]);
-    expect(find.byType(FullPlayerPage), findsNothing);
-    await _openPlayer(tester, a.title);
-    expect(stop, findsNothing);
+    picker.cover = _PickedCover(bytes, name: 'lyrics.LRC');
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    expect(await app.library.lyricsText(a.id), source);
+    expect((await app.library.store.load()).first.lyricsPath, endsWith('.lrc'));
+
+    final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+    final first = find.byKey(const ValueKey('lyrics-line-0'));
+    await tester.ensureVisible(panel);
+    await tester.pumpAndSettle();
+    Finder line(int index) => find.byKey(ValueKey('lyrics-line-$index'));
+    AnimatedScale scale(int index) => tester.widget<AnimatedScale>(
+      find.descendant(of: line(index), matching: find.byType(AnimatedScale)),
+    );
+    TextStyle style(int index) => tester
+        .widget<AnimatedDefaultTextStyle>(
+          find.descendant(
+            of: line(index),
+            matching: find.byType(AnimatedDefaultTextStyle),
+          ),
+        )
+        .style;
+    final palette = tester.element(panel).palette;
+    double contrast(int index) =>
+        _contrastRatio(style(index).color!, palette.raised);
+    final firstHeight = tester.getSize(first).height;
+    expect(
+      tester.widget<Text>(find.text('First lyric')).textAlign,
+      TextAlign.center,
+    );
+    expect(scale(0).scale, 12 / 18);
+    expect(contrast(0), greaterThan(contrast(2)));
+    expect(style(2).color, Color.lerp(palette.raised, palette.text, .55));
+
+    app.engine.positions.add(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(scale(1).scale, 1);
+    expect(scale(0).scale, 12 / 18);
+    expect(style(1).fontSize, 18);
+    expect(style(1).fontWeight, FontWeight.w600);
+    expect(style(1).color, palette.text);
+    expect(tester.getSize(first).height, firstHeight);
+    await tester.tap(first.hitTestable());
+    await tester.pumpAndSettle();
+    expect(app.engine.seekCalls.last, const Duration(seconds: 2));
+
+    expect(find.byKey(const ValueKey('lyrics-options')), findsNothing);
+    expect(find.text('Remove lyrics'), findsNothing);
+
+    await app.player.next();
+    await tester.pumpAndSettle();
+    expect(panel, findsNothing);
+    expect(find.byKey(const ValueKey('full-player-artwork')), findsOneWidget);
   });
+
+  testWidgets('manual lyrics scrolling pauses follow until sync is tapped', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a]);
+    final source = [
+      for (var i = 0; i < 22; i++)
+        '[00:${(i + 1).toString().padLeft(2, '0')}] Line $i',
+    ].join('\n');
+    await app.library.setLyrics(
+      a.id,
+      bytes: Uint8List.fromList(utf8.encode(source)),
+      extension: 'lrc',
+    );
+    await tester.tap(find.text(a.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, a.title);
+    final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
+    await tester.ensureVisible(lyrics);
+    await tester.tap(lyrics);
+    await tester.pumpAndSettle();
+    final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+    await tester.ensureVisible(panel);
+    await tester.pumpAndSettle();
+    final list = find.descendant(of: panel, matching: find.byType(ListView));
+    final position = tester.widget<ListView>(list).controller!.position;
+    final sync = find.byKey(const ValueKey('lyrics-sync-active'));
+    expect(sync, findsNothing);
+    expect(position.pixels, 0);
+    await tester.drag(list, const Offset(0, -140));
+    await tester.pumpAndSettle();
+    expect(sync.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Jump to current lyric'), findsOneWidget);
+    expect(position.pixels, greaterThan(0));
+    await tester.tap(sync);
+    await tester.pumpAndSettle();
+    expect(sync, findsNothing);
+    expect(position.pixels, 0);
+
+    app.engine.positions.add(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(sync, findsNothing);
+    expect(position.pixels, greaterThan(0));
+
+    tester.binding.handlePointerEvent(
+      PointerScrollEvent(
+        kind: PointerDeviceKind.mouse,
+        position: tester.getCenter(list),
+        scrollDelta: const Offset(0, -75),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(sync, findsOneWidget);
+    final manualOffset = position.pixels;
+    app.engine.positions.add(const Duration(seconds: 6));
+    await tester.pumpAndSettle();
+    expect(position.pixels, manualOffset);
+    final emphasis = find.descendant(
+      of: find.byKey(const ValueKey('lyrics-line-5')),
+      matching: find.byType(AnimatedScale),
+    );
+    expect(tester.widget<AnimatedScale>(emphasis).scale, 1);
+
+    app.engine.positions.add(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(position.pixels, manualOffset);
+    final active = find.byKey(const ValueKey('lyrics-line-11'));
+    await tester.tap(sync);
+    await tester.pumpAndSettle();
+    expect(sync, findsNothing);
+    expect(position.pixels, greaterThan(manualOffset));
+    expect(tester.getCenter(active).dy, closeTo(tester.getCenter(panel).dy, 1));
+    final resumedOffset = position.pixels;
+    app.engine.positions.add(const Duration(seconds: 14));
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(resumedOffset));
+    expect(sync, findsNothing);
+  });
+
+  for (final mode in [ThemeMode.light, ThemeMode.dark]) {
+    testWidgets(
+      'compact synced lyrics respect text scale and reduced motion in $mode',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 470);
+        final dispatcher = tester.platformDispatcher;
+        dispatcher.textScaleFactorTestValue = 1.5;
+        dispatcher.accessibilityFeaturesTestValue =
+            const FakeAccessibilityFeatures(disableAnimations: true);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(dispatcher.clearTextScaleFactorTestValue);
+        addTearDown(dispatcher.clearAccessibilityFeaturesTestValue);
+        final app = await _pumpApp(tester, [
+          a,
+        ], settingsStore: _MemorySettingsStore()..mode = mode);
+        const text = 'A longer lyric with several words';
+        final source =
+            '[00:00]$text\n[00:10]Second\n[00:20]Third\n[00:30]Fourth';
+        await app.library.setLyrics(
+          a.id,
+          bytes: Uint8List.fromList(utf8.encode(source)),
+          extension: 'lrc',
+        );
+        await tester.tap(find.text(a.title));
+        await tester.pumpAndSettle();
+        await _openPlayer(tester, a.title);
+        final toggle = find.byKey(const ValueKey('full-player-lyrics'));
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        final panel = find.byKey(const ValueKey('full-player-lyrics-panel'));
+        await tester.ensureVisible(panel);
+        await tester.pumpAndSettle();
+        final label = find.text(text);
+        final first = find.byKey(const ValueKey('lyrics-line-0'));
+        expect(tester.widget<Text>(label).textAlign, TextAlign.center);
+        expect(tester.getSize(label).height, greaterThan(18 * 1.5 * 1.35));
+        expect(
+          tester
+              .widget<AnimatedScale>(
+                find.descendant(
+                  of: first,
+                  matching: find.byType(AnimatedScale),
+                ),
+              )
+              .duration,
+          Duration.zero,
+        );
+        final fourth = find.byKey(const ValueKey('lyrics-line-3'));
+        final list = tester.widget<ListView>(
+          find.descendant(of: panel, matching: find.byType(ListView)),
+        );
+        final position = list.controller!.position;
+        position.jumpTo(position.maxScrollExtent);
+        await tester.pumpAndSettle();
+        final faded = tester.widget<AnimatedDefaultTextStyle>(
+          find.descendant(
+            of: fourth,
+            matching: find.byType(AnimatedDefaultTextStyle),
+          ),
+        );
+        expect(faded.duration, Duration.zero);
+        expect(
+          faded.style.color,
+          Color.lerp(
+            tester.element(panel).palette.raised,
+            tester.element(panel).palette.text,
+            .46,
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'Edit stages lyrics removal, clears missing attachments and allows reattaching',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 470);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      final originalPicker = FilePickerPlatform.instance;
+      debugDefaultTargetPlatformOverride = TargetPlatform.windows;
+      addTearDown(() => debugDefaultTargetPlatformOverride = null);
+      final picker = _FakeCoverPicker(extensions: const ['lrc', 'txt']);
+      FilePickerPlatform.instance = picker;
+      addTearDown(() => FilePickerPlatform.instance = originalPicker);
+      const source = 'One paragraph\n\nAnother paragraph';
+      picker.cover = _PickedCover(
+        Uint8List.fromList(utf8.encode(source)),
+        name: 'lyrics.txt',
+      );
+      final app = await _pumpApp(tester, [
+        a.copyWith(lyricsPath: 'lyrics/missing.lrc'),
+      ]);
+      final remove = find.byKey(const ValueKey('edit-remove-lyrics'));
+      final save = find.widgetWithText(FilledButton, 'Save');
+      Future<void> stageRemoval() async {
+        await _selectTrackAction(tester, a.title, 'Edit');
+        await tester.ensureVisible(remove);
+        await tester.tap(remove);
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Lyrics will be removed when you save.'),
+          findsOneWidget,
+        );
+      }
+
+      final lyrics = find.byKey(const ValueKey('full-player-lyrics'));
+      Future<void> openLyrics() async {
+        await _openPlayer(tester, a.title);
+        await tester.ensureVisible(lyrics);
+        await tester.tap(lyrics);
+        await tester.pumpAndSettle();
+      }
+
+      await stageRemoval();
+      expect(app.library.byId(a.id)?.lyricsPath, 'lyrics/missing.lrc');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(app.library.byId(a.id)?.lyricsPath, isNull);
+
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      await openLyrics();
+      expect(find.text('Lyrics not found'), findsOneWidget);
+      final add = find.byKey(const ValueKey('lyrics-add'));
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(find.text(source), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-line-0')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-sync-active')), findsNothing);
+      expect(app.engine.seekCalls, isEmpty);
+
+      await tester.tap(find.byTooltip('Close player'));
+      await tester.pumpAndSettle();
+      await stageRemoval();
+      await tester.tap(find.byTooltip('Close editor'));
+      await tester.pumpAndSettle();
+      expect(await app.library.lyricsText(a.id), source);
+
+      final attachment = app.library.byId(a.id)!.lyricsPath!;
+      await stageRemoval();
+      expect(await app.library.lyricsText(a.id), source);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect((await app.library.store.load()).single.lyricsPath, isNull);
+      expect(await app.library.store.readLyrics(attachment), isNull);
+      await openLyrics();
+      expect(find.text('Lyrics not found'), findsOneWidget);
+      expect(find.byKey(const ValueKey('lyrics-options')), findsNothing);
+      expect(find.byKey(const ValueKey('lyrics-sync-active')), findsNothing);
+
+      await tester.ensureVisible(add);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      expect(await app.library.lyricsText(a.id), source);
+    },
+  );
 
   testWidgets(
     'full-player actions share the current track and open equalizer',
@@ -1420,6 +1758,181 @@ void main() {
     );
   });
 
+  testWidgets('Tracks toggles selection and Cancel restores tap-to-play', (
+    tester,
+  ) async {
+    final app = await _pumpApp(tester, [a, b, c]);
+    final first = find.byKey(ValueKey(a.id));
+    final second = find.byKey(ValueKey(b.id));
+    final bar = find.byKey(const ValueKey('tracks-selection-bar'));
+    final semantics = tester.ensureSemantics();
+    try {
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      expect(find.text('1 song selected'), findsOneWidget);
+      expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
+      expect(find.byTooltip('Options for ${a.title}'), findsNothing);
+      expect(find.text('Play next'), findsNothing);
+      final selected = tester.widget<Semantics>(
+        find.descendant(
+          of: first,
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                widget is Semantics && widget.properties.selected == true,
+          ),
+        ),
+      );
+      expect(selected.properties.hint, 'Deselect ${a.title}');
+      final chrome = tester.widget<Material>(bar);
+      final palette = tester.element(bar).palette;
+      expect(chrome.color, palette.raised);
+      expect(chrome.clipBehavior, Clip.antiAlias);
+      final shape = chrome.shape! as RoundedRectangleBorder;
+      expect(shape.borderRadius, AppRadius.standard);
+      expect(shape.side.color, palette.lineStrong);
+      expect(tester.getSize(bar).height, 58);
+      expect(tester.getSize(bar).width, lessThanOrEqualTo(720));
+
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(find.text('2 songs selected'), findsOneWidget);
+      expect(app.player.current, isNull);
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      expect(find.text('1 song selected'), findsOneWidget);
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tracks-selection-cancel')));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      expect(app.library.tracks, hasLength(3));
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      expect(app.player.current?.id, a.id);
+    } finally {
+      semantics.dispose();
+    }
+  });
+
+  testWidgets('dismissing song removal keeps the selection', (tester) async {
+    final app = await _pumpApp(tester, [a, b]);
+    await tester.longPress(find.byKey(ValueKey(a.id)));
+    await tester.pumpAndSettle();
+    final remove = find.byKey(const ValueKey('tracks-selection-remove'));
+    Future<void> openConfirmation() async {
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Remove “${a.title}” from your Tunli library?'),
+        findsOneWidget,
+      );
+    }
+
+    await openConfirmation();
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('1 song selected'), findsOneWidget);
+
+    await openConfirmation();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('1 song selected'), findsOneWidget);
+
+    await openConfirmation();
+    await tester.tapAt(const Offset(8, 8));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.text('1 song selected'), findsOneWidget);
+    expect(app.library.tracks, [a, b]);
+
+    await openConfirmation();
+    await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+    await tester.pumpAndSettle();
+    expect(app.library.tracks, [b]);
+  });
+
+  testWidgets(
+    'Tracks removes selected tracks and updates the queue and playlists',
+    (tester) async {
+      final app = await _pumpApp(tester, [a, b, c]);
+      await app.playlists.createPlaylist(name: 'Bulk removal');
+      final playlist = app.playlists.playlists.single;
+      await app.playlists.addTracks(playlist.id, [a.id, b.id, c.id]);
+      final first = find.byKey(ValueKey(a.id));
+      await tester.tap(first);
+      await tester.pumpAndSettle();
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(b.id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('tracks-selection-remove')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Remove 2 songs from your Tunli library?'),
+        findsOneWidget,
+      );
+      expect(app.library.tracks.map((track) => track.id), [a.id, b.id, c.id]);
+      await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const ValueKey('tracks-selection-bar')), findsNothing);
+      expect(app.library.tracks.map((track) => track.id), [c.id]);
+      expect(app.player.queue.map((track) => track.id), [c.id]);
+      expect(app.player.current?.id, isNot(a.id));
+      expect(app.playlists.playlists.single.trackIds, [c.id]);
+    },
+  );
+
+  testWidgets(
+    'Tracks clears selection on search, filter, tab change and back',
+    (tester) async {
+      await _pumpApp(tester, [a, b, c]);
+      final first = find.byKey(ValueKey(a.id));
+      final bar = find.byKey(const ValueKey('tracks-selection-bar'));
+      Future<void> select() async {
+        await tester.longPress(first);
+        await tester.pumpAndSettle();
+        expect(bar, findsOneWidget);
+      }
+
+      await select();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+
+      await select();
+      await _nav(tester, 'Library');
+      await _nav(tester, 'Tracks');
+      expect(bar, findsNothing);
+
+      await select();
+      await tester.tap(find.byKey(const ValueKey('tracks-filter')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilterChip, 'Rock'));
+      await tester.tap(find.text('Apply filters'));
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      await tester.tap(find.byTooltip('Remove Rock filter'));
+      await tester.pumpAndSettle();
+
+      await select();
+      await tester.enterText(
+        find.descendant(
+          of: find.byKey(const ValueKey('tracks-search')),
+          matching: find.byType(EditableText),
+        ),
+        b.title,
+      );
+      await tester.pumpAndSettle();
+      expect(bar, findsNothing);
+      expect(first, findsNothing);
+    },
+  );
+
   testWidgets('track menu still plays, changes favorites and removes tracks', (
     tester,
   ) async {
@@ -1486,12 +1999,13 @@ void main() {
     await tester.ensureVisible(name);
     await tester.enterText(name, '  Night Drive  ');
     await tester.ensureVisible(description);
-    await tester.enterText(description, 'Songs for the road');
+    await tester.enterText(description, '  Songs for the road  ');
     await tester.tap(save);
     await tester.pumpAndSettle();
 
     final item = app.playlists.playlists.single;
     expect(item.name, 'Night Drive');
+    expect(item.description, 'Songs for the road');
     expect(find.textContaining('Songs for the road'), findsOneWidget);
     await tester.tap(find.byKey(ValueKey('playlist-row-${item.id}')));
     await tester.pumpAndSettle();
@@ -1843,6 +2357,106 @@ void main() {
     },
   );
 
+  for (final width in [320.0, 680.0]) {
+    testWidgets('playlist and track editors share layout at width $width', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await _pumpApp(tester, [a.copyWith(artPath: 'art/song.png')]);
+      await _selectTrackAction(tester, a.title, 'Edit');
+
+      final change = find.widgetWithText(OutlinedButton, 'Change cover');
+      final close = find.byTooltip('Close editor');
+      Finder face(Finder control) =>
+          find.descendant(of: control, matching: find.byType(Material)).first;
+      final referenceCover = tester.getSize(
+        find.byKey(const ValueKey('cover-preview')),
+      );
+      final referenceChange = tester.getSize(face(change));
+      final trackRemove = find.byKey(const ValueKey('remove-cover-button'));
+      final referenceRemove = tester.getSize(trackRemove);
+      final referenceSave = tester.getSize(
+        face(find.widgetWithText(FilledButton, 'Save')),
+      );
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+
+      final date = DateTime(2026);
+      final edit = Playlist(
+        id: 'styled',
+        name: 'Styled playlist',
+        coverPath: 'art/playlist.png',
+        createdAt: date,
+        updatedAt: date,
+      );
+      for (final playlist in [null, edit]) {
+        final context = tester.element(find.byType(AppBottomNav));
+        unawaited(
+          openPlaylistEditor(context, playlist: playlist, onSave: (_) async {}),
+        );
+        await tester.pumpAndSettle();
+
+        final preview = find.byKey(const ValueKey('playlist-cover-preview'));
+        final title = find.text(
+          playlist == null ? 'New playlist' : 'Edit playlist',
+        );
+        final save = find.byKey(const ValueKey('playlist-save'));
+        expect(tester.getSize(preview), referenceCover);
+        expect(tester.getSize(face(save)), referenceSave);
+        expect(
+          tester.getCenter(close).dx,
+          lessThan(tester.getCenter(title).dx),
+        );
+        expect(tester.getCenter(title).dx, lessThan(tester.getCenter(save).dx));
+        expect(find.byType(Divider), findsNothing);
+        if (playlist != null) {
+          expect(tester.getSize(face(change)), referenceChange);
+          final removeButton = find.byKey(
+            const ValueKey('playlist-remove-cover'),
+          );
+          expect(tester.getSize(removeButton), referenceRemove);
+          expect(
+            tester
+                .widget<IconButton>(removeButton)
+                .style!
+                .minimumSize!
+                .resolve({})!
+                .height,
+            40,
+          );
+          expect(
+            tester.getCenter(change).dy,
+            tester.getCenter(removeButton).dy,
+          );
+          expect(
+            tester.getRect(removeButton).left - tester.getRect(change).right,
+            closeTo(AppSpacing.s, .01),
+          );
+        }
+
+        for (final (label, key) in [
+          ('Name', 'playlist-name'),
+          ('Description', 'playlist-description'),
+        ]) {
+          final field = find.byKey(ValueKey(key));
+          final box = tester.getRect(find.text(label));
+          final input = tester.getRect(field);
+          expect(box.width, width == 320 ? 88 : 104);
+          expect(input.left - box.right, closeTo(AppSpacing.m, .01));
+          expect(box.top - input.top, closeTo(AppSpacing.m, .01));
+        }
+        await tester.tap(close);
+        await tester.pumpAndSettle();
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('picks and removes a playlist cover', (tester) async {
     final previousPicker = FilePickerPlatform.instance;
     FilePickerPlatform.instance = _FakeCoverPicker()
@@ -1888,7 +2502,8 @@ void main() {
     );
     await tester.tap(find.byTooltip('Edit playlist'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Remove cover'));
+    expect(find.text('Remove cover'), findsNothing);
+    await tester.tap(find.byTooltip('Remove cover'));
     await tester.pumpAndSettle();
     await tester.tap(save);
     await tester.pumpAndSettle();
@@ -3104,7 +3719,7 @@ void main() {
         moreOrLessEquals(compact ? 14.0 : 16.0),
       );
       final actions = [
-        for (final action in ['share', 'equalizer', 'speed'])
+        for (final action in ['lyrics', 'share', 'equalizer', 'speed'])
           find.byKey(ValueKey('full-player-$action')),
         for (final mode in ['Shuffle off', 'Repeat off'])
           _playerActionWithTooltip(mode),
@@ -3112,13 +3727,22 @@ void main() {
       for (final action in actions) {
         expect(action.hitTestable(), findsOneWidget);
       }
-      for (final action in actions.skip(1)) {
+      final rows = <double, List<Finder>>{};
+      for (final action in actions) {
+        final top = tester.getTopLeft(action).dy;
+        (rows[top] ??= []).add(action);
+      }
+      expect(rows.length, width == 320 || width == 576 ? 2 : 1);
+      for (final row in rows.values) {
+        _expectSeparatedControls(tester, row, gap: AppSpacing.s);
+      }
+      if (rows.length == 2) {
+        final firstRowBottom = tester.getBottomLeft(rows.values.first.first).dy;
         expect(
-          tester.getCenter(action).dy,
-          closeTo(tester.getCenter(actions.first).dy, .001),
+          rows.keys.last - firstRowBottom,
+          greaterThanOrEqualTo(AppSpacing.s - .001),
         );
       }
-      _expectSeparatedControls(tester, actions, gap: AppSpacing.s);
       expect(tester.getSize(bar).width, tester.getSize(art).width);
       expect(
         tester.getRect(bar).top - tester.getRect(art).bottom,

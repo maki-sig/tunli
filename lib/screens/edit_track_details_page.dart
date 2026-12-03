@@ -16,6 +16,7 @@ typedef TrackDetailsEdit = ({
   Uint8List? newArtBytes,
   String? newArtExtension,
   bool removeArt,
+  String? removeLyricsPath,
 });
 
 class TrackDetailsDraft {
@@ -27,12 +28,13 @@ class TrackDetailsDraft {
     this.year,
     this.trackNumber,
     this.artPath,
+    this.lyricsPath,
     this.artBytes,
   });
 
   final String title, artist, album, genre;
   final int? year, trackNumber;
-  final String? artPath;
+  final String? artPath, lyricsPath;
   final Uint8List? artBytes;
 }
 
@@ -50,6 +52,7 @@ Future<void> openEditTrackDetails(
     year: track.year,
     trackNumber: track.trackNumber,
     artPath: track.artPath,
+    lyricsPath: track.lyricsPath,
   ),
   onSave: onSave,
 );
@@ -110,6 +113,7 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
   bool _saveFailed = false;
   bool _picking = false;
   bool _removeArt = false;
+  bool _removeLyrics = false;
   String? _coverError;
   ({Uint8List bytes, String extension})? _cover;
 
@@ -161,6 +165,7 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
       newArtBytes: _cover?.bytes,
       newArtExtension: _cover?.extension,
       removeArt: _removeArt,
+      removeLyricsPath: _removeLyrics ? widget.initial.lyricsPath : null,
     );
     FocusScope.of(context).unfocus();
     setState(() {
@@ -356,11 +361,43 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
           const SizedBox(height: _fieldGap),
           trackNumber,
         ],
+        if (widget.initial.lyricsPath != null) ...[
+          const SizedBox(height: _fieldGap),
+          _labeledRow(
+            'Lyrics',
+            labelWidth,
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _removeLyrics
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: AppSpacing.m),
+                      child: Semantics(
+                        liveRegion: true,
+                        child: const Text(
+                          'Lyrics will be removed when you save.',
+                          style: bodyText,
+                        ),
+                      ),
+                    )
+                  : OutlinedButton(
+                      key: const ValueKey('edit-remove-lyrics'),
+                      style: _buttonStyle,
+                      onPressed: _busy
+                          ? null
+                          : () => setState(() => _removeLyrics = true),
+                      child: const Text('Remove lyrics'),
+                    ),
+            ),
+          ),
+        ],
       ],
     );
   }
 
-  Widget _fieldRow(String label, double labelWidth) => Row(
+  Widget _fieldRow(String label, double labelWidth) =>
+      _labeledRow(label, labelWidth, _field(label));
+
+  Widget _labeledRow(String label, double labelWidth, Widget child) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       SizedBox(
@@ -378,7 +415,7 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
         ),
       ),
       const SizedBox(width: AppSpacing.m),
-      Expanded(child: _field(label)),
+      Expanded(child: child),
     ],
   );
 

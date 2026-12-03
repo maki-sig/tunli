@@ -51,9 +51,8 @@ Future<void> main() async {
         androidNotificationChannelId: 'com.tunli.playback',
         androidNotificationChannelName: 'Playback',
         androidNotificationIcon: 'drawable/ic_stat_playback',
-        // Use the system media layout with standard transport controls.
+        // Use native media controls with Stop in the expanded notification.
         // Keep the paused notification pinned for lock-screen resume.
-        // Stop playback in the full player clears the notification.
         androidStopForegroundOnPause: false,
         artDownscaleWidth: 512,
         artDownscaleHeight: 512,

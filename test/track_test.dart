@@ -9,6 +9,7 @@ void main() {
       'light',
       number: 4,
       artPath: '/art/cover.png',
+      lyricsPath: '/lyrics/track.lrc',
     ).copyWith(title: ' Low Light ', favorite: true);
     final copy = Track.fromJson(track.toJson());
     expect(copy.toJson(), track.toJson());
@@ -28,6 +29,7 @@ void main() {
       'old title',
       labelsFromFilename: true,
       artPath: '/art/cover.png',
+      lyricsPath: '/lyrics/track.lrc',
     );
     expect(original.searchHaystack, contains('old title'));
 
@@ -53,11 +55,13 @@ void main() {
       clearYear: true,
       clearTrackNumber: true,
       clearArtPath: true,
+      clearLyricsPath: true,
     );
     expect(cleared.albumArtist, isNull);
     expect(cleared.year, isNull);
     expect(cleared.trackNumber, isNull);
     expect(cleared.artPath, isNull);
+    expect(cleared.lyricsPath, isNull);
     expect(cleared.labelsFromFilename, isFalse);
   });
 
@@ -74,5 +78,6 @@ void main() {
     expect(track.genre, 'Uncategorized');
     expect(track.duration, Duration.zero);
     expect(track.favorite, isFalse);
+    expect(track.lyricsPath, isNull);
   });
 }

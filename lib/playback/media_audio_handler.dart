@@ -109,8 +109,10 @@ class MediaAudioHandler extends BaseAudioHandler {
                 MediaControl.skipToPrevious,
                 playing ? MediaControl.pause : MediaControl.play,
                 MediaControl.skipToNext,
+                MediaControl.stop,
               ]
             : const [],
+        androidCompactActionIndices: hasTrack ? const [0, 1, 2] : null,
         systemActions: {if (_player.canSeek) MediaAction.seek},
         updatePosition: hasTrack ? _player.position : Duration.zero,
         speed: _player.speed,

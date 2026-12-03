@@ -63,8 +63,13 @@ void main() {
         MediaControl.skipToPrevious,
         MediaControl.pause,
         MediaControl.skipToNext,
+        MediaControl.stop,
       ]);
-      expect(handler.playbackState.value.androidCompactActionIndices, isNull);
+      expect(handler.playbackState.value.androidCompactActionIndices, [
+        0,
+        1,
+        2,
+      ]);
       expect(handler.playbackState.value.systemActions, {MediaAction.seek});
 
       await player.seek(const Duration(seconds: 20));
@@ -89,6 +94,12 @@ void main() {
         MediaControl.skipToPrevious,
         MediaControl.play,
         MediaControl.skipToNext,
+        MediaControl.stop,
+      ]);
+      expect(handler.playbackState.value.androidCompactActionIndices, [
+        0,
+        1,
+        2,
       ]);
       expect(handler.playbackState.value.systemActions, {MediaAction.seek});
     },

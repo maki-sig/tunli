@@ -39,6 +39,7 @@ class _HomeShellState extends State<HomeShell> {
             sizing: StackFit.expand,
             children: [
               TracksPage(
+                active: _index == 0,
                 debounce: widget.debounce,
                 openImport: () => _select(3),
               ),

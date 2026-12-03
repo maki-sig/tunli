@@ -1,5 +1,4 @@
-import 'dart:typed_data';
-
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/artwork_picker.dart';
@@ -37,6 +36,15 @@ class _PlaylistEditor extends StatefulWidget {
 }
 
 class _PlaylistEditorState extends State<_PlaylistEditor> {
+  static const _fieldGap = AppSpacing.m;
+  static const _buttonHeight = 40.0;
+  static const _buttonStyle = ButtonStyle(
+    minimumSize: WidgetStatePropertyAll(Size(controlHeight, _buttonHeight)),
+    padding: WidgetStatePropertyAll(
+      EdgeInsets.symmetric(horizontal: AppSpacing.s),
+    ),
+    tapTargetSize: MaterialTapTargetSize.padded,
+  );
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.playlist?.name);
   late final _description = TextEditingController(
@@ -118,6 +126,7 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
   Widget build(BuildContext context) => PopScope(
     canPop: !_saving,
     child: Scaffold(
+      resizeToAvoidBottomInset: true,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -125,102 +134,15 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.s,
-                    AppSpacing.s,
-                    AppSpacing.edge,
-                    AppSpacing.s,
-                  ),
-                  child: Row(
-                    children: [
-                      IconButton(
-                        tooltip: 'Close editor',
-                        icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                        onPressed: _saving
-                            ? null
-                            : () => Navigator.pop(context),
-                      ),
-                      const SizedBox(width: AppSpacing.s),
-                      Expanded(
-                        child: Semantics(
-                          header: true,
-                          child: Text(
-                            widget.playlist == null
-                                ? 'New playlist'
-                                : 'Edit playlist',
-                            style: pageTitle,
-                          ),
-                        ),
-                      ),
-                      FilledButton(
-                        key: const ValueKey('playlist-save'),
-                        onPressed: _busy ? null : _save,
-                        child: const Text('Save'),
-                      ),
-                    ],
-                  ),
-                ),
-                const Divider(),
+                _header(),
                 if (_saveFailed)
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.edge,
-                      AppSpacing.s,
-                      AppSpacing.edge,
-                      0,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.edge,
                     ),
-                    child: Semantics(
-                      liveRegion: true,
-                      child: Text(
-                        'Playlist could not be saved. Try again.',
-                        style: context.metaText.copyWith(
-                          color: context.palette.error,
-                        ),
-                      ),
-                    ),
+                    child: _error('Playlist could not be saved. Try again.'),
                   ),
-                Expanded(
-                  child: Form(
-                    key: _form,
-                    child: ListView(
-                      padding: const EdgeInsets.all(AppSpacing.edge),
-                      children: [
-                        _coverSection(),
-                        const SizedBox(height: AppSpacing.xl),
-                        Text('Name', style: context.metaText),
-                        const SizedBox(height: AppSpacing.xs),
-                        Semantics(
-                          label: 'Playlist name',
-                          child: TextFormField(
-                            key: const ValueKey('playlist-name'),
-                            controller: _name,
-                            enabled: !_saving,
-                            maxLength: 80,
-                            textInputAction: TextInputAction.next,
-                            validator: (value) => (value ?? '').trim().isEmpty
-                                ? 'Enter a playlist name.'
-                                : null,
-                          ),
-                        ),
-                        const SizedBox(height: AppSpacing.m),
-                        Text('Description', style: context.metaText),
-                        const SizedBox(height: AppSpacing.xs),
-                        Semantics(
-                          label: 'Description',
-                          child: TextFormField(
-                            key: const ValueKey('playlist-description'),
-                            controller: _description,
-                            enabled: !_saving,
-                            minLines: 2,
-                            maxLines: 4,
-                            maxLength: 500,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
+                Expanded(child: _scrollingForm()),
               ],
             ),
           ),
@@ -229,55 +151,232 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
     ),
   );
 
-  Widget _coverSection() {
-    final existing = _removeCover ? null : widget.playlist?.coverPath;
-    final size = MediaQuery.sizeOf(context).width < 400 ? 136.0 : 168.0;
+  Widget _header() => Padding(
+    padding: const EdgeInsets.fromLTRB(
+      AppSpacing.s,
+      AppSpacing.s,
+      AppSpacing.s,
+      0,
+    ),
+    child: Row(
+      children: [
+        IconButton(
+          tooltip: 'Close editor',
+          icon: const Icon(Icons.arrow_back_rounded, size: 20),
+          onPressed: _saving ? null : () => Navigator.pop(context),
+        ),
+        const SizedBox(width: AppSpacing.s),
+        Expanded(
+          child: Semantics(
+            header: true,
+            child: Text(
+              widget.playlist == null ? 'New playlist' : 'Edit playlist',
+              style: pageTitle,
+            ),
+          ),
+        ),
+        const SizedBox(width: AppSpacing.s),
+        FilledButton(
+          key: const ValueKey('playlist-save'),
+          style: _buttonStyle,
+          onPressed: _busy ? null : _save,
+          child: _saving
+              ? const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox.square(
+                      dimension: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: AppSpacing.s),
+                    Text('Saving…'),
+                  ],
+                )
+              : const Text('Save'),
+        ),
+      ],
+    ),
+  );
+
+  Widget _scrollingForm() => LayoutBuilder(
+    builder: (context, viewport) => SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: viewport.maxHeight),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.edge,
+            AppSpacing.s,
+            AppSpacing.edge,
+            AppSpacing.l,
+          ),
+          child: Center(
+            child: Form(
+              key: _form,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _coverSection(),
+                  const SizedBox(height: AppSpacing.l),
+                  LayoutBuilder(builder: _formFields),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  Widget _formFields(BuildContext _, BoxConstraints constraints) {
+    final labelWidth = constraints.maxWidth < 420 ? 88.0 : 104.0;
     return Column(
       children: [
-        ValueListenableBuilder(
-          valueListenable: _name,
-          builder: (context, value, _) => Artwork(
-            key: const ValueKey('playlist-cover-preview'),
-            label: value.text,
-            size: size,
-            path: existing,
-            bytes: _cover?.bytes,
-          ),
-        ),
-        const SizedBox(height: AppSpacing.m),
-        Wrap(
-          alignment: WrapAlignment.center,
-          spacing: AppSpacing.s,
-          runSpacing: AppSpacing.s,
-          children: [
-            OutlinedButton(
-              onPressed: _busy ? null : _changeCover,
-              child: const Text('Change cover'),
-            ),
-            if (_cover != null || existing != null)
-              OutlinedButton(
-                onPressed: _busy
-                    ? null
-                    : () => setState(() {
-                        _cover = null;
-                        _removeCover = true;
-                        _coverError = null;
-                      }),
-                child: const Text('Remove cover'),
-              ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        Text('JPG or PNG, up to 5 MB', style: context.metaText),
-        if (_coverError case final error?)
-          Semantics(
-            liveRegion: true,
-            child: Text(
-              error,
-              style: context.metaText.copyWith(color: context.palette.error),
-            ),
-          ),
+        _fieldRow('Name', labelWidth, description: false),
+        const SizedBox(height: _fieldGap),
+        _fieldRow('Description', labelWidth, description: true),
       ],
     );
   }
+
+  Widget _fieldRow(
+    String label,
+    double labelWidth, {
+    required bool description,
+  }) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      SizedBox(
+        width: labelWidth,
+        child: Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.m),
+          child: ExcludeSemantics(
+            child: Text(
+              label,
+              style: labelText.copyWith(color: context.palette.muted),
+              maxLines: 2,
+            ),
+          ),
+        ),
+      ),
+      const SizedBox(width: AppSpacing.m),
+      Expanded(
+        child: Semantics(
+          label: description ? 'Description' : 'Playlist name',
+          child: TextFormField(
+            key: ValueKey(
+              description ? 'playlist-description' : 'playlist-name',
+            ),
+            controller: description ? _description : _name,
+            enabled: !_saving,
+            style: bodyText,
+            decoration: const InputDecoration(
+              isDense: true,
+              contentPadding: EdgeInsets.all(10),
+              errorMaxLines: 2,
+            ),
+            minLines: description ? 2 : 1,
+            maxLines: description ? 4 : 1,
+            inputFormatters: [
+              LengthLimitingTextInputFormatter(description ? 500 : 80),
+            ],
+            textInputAction: description
+                ? TextInputAction.done
+                : TextInputAction.next,
+            validator: description
+                ? null
+                : (value) => (value ?? '').trim().isEmpty
+                      ? 'Enter a playlist name.'
+                      : null,
+            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
+            onFieldSubmitted: description ? (_) => _save() : null,
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget _coverSection() => LayoutBuilder(
+    builder: (context, constraints) {
+      final existing = _removeCover ? null : widget.playlist?.coverPath;
+      final hasCover = _cover != null || existing != null;
+      final previewSize = (constraints.maxWidth * .36)
+          .clamp(136.0, 184.0)
+          .toDouble();
+      return Column(
+        children: [
+          ValueListenableBuilder(
+            valueListenable: _name,
+            builder: (context, value, _) => Artwork(
+              key: const ValueKey('playlist-cover-preview'),
+              label: value.text,
+              size: previewSize,
+              path: existing,
+              bytes: _cover?.bytes,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.m),
+          ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: hasCover ? 232 : 176),
+            child: Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: _buttonStyle,
+                    onPressed: _busy ? null : _changeCover,
+                    child: Text(
+                      _picking ? 'Reading…' : 'Change cover',
+                      textAlign: TextAlign.center,
+                    ),
+                  ),
+                ),
+                if (hasCover) ...[
+                  const SizedBox(width: AppSpacing.s),
+                  IconButton(
+                    key: const ValueKey('playlist-remove-cover'),
+                    tooltip: 'Remove cover',
+                    onPressed: _busy
+                        ? null
+                        : () => setState(() {
+                            _cover = null;
+                            _removeCover = true;
+                            _coverError = null;
+                          }),
+                    icon: const Icon(Icons.close_rounded),
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(controlHeight, _buttonHeight),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.padded,
+                      side: BorderSide(color: context.palette.lineStrong),
+                      foregroundColor: context.palette.text,
+                    ).copyWith(overlayColor: context.palette.inkOverlay),
+                  ),
+                ],
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.s),
+          Text(
+            'JPG or PNG, up to 5 MB',
+            style: context.metaText,
+            textAlign: TextAlign.center,
+          ),
+          if (_coverError case final error?) ...[
+            const SizedBox(height: AppSpacing.xs),
+            _error(error, textAlign: TextAlign.center),
+          ],
+        ],
+      );
+    },
+  );
+
+  Widget _error(String message, {TextAlign? textAlign}) => Semantics(
+    liveRegion: true,
+    child: Text(
+      message,
+      textAlign: textAlign,
+      style: context.metaText.copyWith(color: context.palette.error),
+    ),
+  );
 }

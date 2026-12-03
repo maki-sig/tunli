@@ -12,6 +12,7 @@ class Track {
     this.labelsFromFilename,
     required this.filePath,
     this.artPath,
+    this.lyricsPath,
     required this.fileSize,
     required this.sourceFingerprint,
     required this.addedAt,
@@ -22,7 +23,7 @@ class Track {
        genre = _withFallback(genre, 'Uncategorized');
 
   final String id, title, artist, album, genre, filePath, sourceFingerprint;
-  final String? albumArtist, artPath;
+  final String? albumArtist, artPath, lyricsPath;
   final Duration duration;
   final int? trackNumber, year;
   final bool? labelsFromFilename;
@@ -54,6 +55,8 @@ class Track {
     String? filePath,
     String? artPath,
     bool clearArtPath = false,
+    String? lyricsPath,
+    bool clearLyricsPath = false,
     bool? labelsFromFilename,
   }) => Track(
     id: id,
@@ -68,6 +71,7 @@ class Track {
     labelsFromFilename: labelsFromFilename ?? this.labelsFromFilename,
     filePath: filePath ?? this.filePath,
     artPath: clearArtPath ? null : artPath ?? this.artPath,
+    lyricsPath: clearLyricsPath ? null : lyricsPath ?? this.lyricsPath,
     fileSize: fileSize,
     sourceFingerprint: sourceFingerprint,
     addedAt: addedAt,
@@ -89,6 +93,7 @@ class Track {
     labelsFromFilename: json['labelsFromFilename'] as bool?,
     filePath: json['filePath'] as String,
     artPath: json['artPath'] as String?,
+    lyricsPath: json['lyricsPath'] as String?,
     fileSize: json['fileSize'] as int? ?? 0,
     sourceFingerprint: json['sourceFingerprint'] as String? ?? '',
     addedAt:
@@ -110,6 +115,7 @@ class Track {
     if (labelsFromFilename != null) 'labelsFromFilename': labelsFromFilename,
     'filePath': filePath,
     'artPath': artPath,
+    'lyricsPath': lyricsPath,
     'fileSize': fileSize,
     'sourceFingerprint': sourceFingerprint,
     'addedAt': addedAt.toUtc().toIso8601String(),

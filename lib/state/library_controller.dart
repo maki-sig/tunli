@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 
 import '../core/artwork_format.dart';
+import '../core/constants.dart';
 import '../data/label_repair.dart';
 import '../data/library_store.dart';
 import '../models/track.dart';
@@ -22,6 +23,7 @@ class LibraryController extends ChangeNotifier {
   bool _dirty = false;
   int _revision = 0;
   int _artRevision = 0;
+  int _lyricsRevision = 0;
   String? _warning;
 
   final _tracksRemovedListeners = <Future<void> Function(Set<String>)>[];
@@ -74,6 +76,8 @@ class LibraryController extends ChangeNotifier {
       bytes += track.fileSize;
       final art = track.artPath;
       if (art != null) bytes += await store.artworkBytes(art);
+      final lyrics = track.lyricsPath;
+      if (lyrics != null) bytes += await store.fileBytes(lyrics);
     }
     return bytes;
   }
@@ -131,6 +135,7 @@ class LibraryController extends ChangeNotifier {
     Uint8List? newArtBytes,
     String? newArtExtension,
     bool removeArt = false,
+    String? removeLyricsPath,
   }) => _serialize(() async {
     final track = _byId[id];
     if (track == null) return;
@@ -145,6 +150,8 @@ class LibraryController extends ChangeNotifier {
       trackNumber: trackNumber,
       clearTrackNumber: trackNumber == null,
       clearArtPath: removeArt,
+      clearLyricsPath:
+          removeLyricsPath != null && removeLyricsPath == track.lyricsPath,
       labelsFromFilename: false,
     );
     if (newArtBytes == null && _sameDetails(track, updated)) return;
@@ -178,6 +185,10 @@ class LibraryController extends ChangeNotifier {
     if (oldArt != null && oldArt != updated.artPath) {
       await _deleteUnusedCover(oldArt);
     }
+    final oldLyrics = track.lyricsPath;
+    if (oldLyrics != null && oldLyrics != updated.lyricsPath) {
+      await _deleteUnusedLyrics(oldLyrics);
+    }
   });
 
   Future<void> _deleteUnusedCover(String path) async {
@@ -197,6 +208,7 @@ class LibraryController extends ChangeNotifier {
       a.year == b.year &&
       a.trackNumber == b.trackNumber &&
       a.artPath == b.artPath &&
+      a.lyricsPath == b.lyricsPath &&
       a.labelsFromFilename == b.labelsFromFilename;
 
   Future<void> _edit(String id, Track Function(Track) change) =>
@@ -214,7 +226,72 @@ class LibraryController extends ChangeNotifier {
         );
       });
 
+  Future<String?> lyricsText(String id) {
+    final path = _byId[id]?.lyricsPath;
+    return path == null ? Future.value(null) : store.readLyrics(path);
+  }
+
+  Future<void> setLyrics(
+    String id, {
+    required Uint8List bytes,
+    required String extension,
+  }) => _serialize(() async {
+    final track = _byId[id];
+    if (track == null) return;
+    final format = extension.toLowerCase();
+    if (format != 'lrc' && format != 'txt') {
+      throw const FormatException('Choose a .lrc or .txt lyrics file.');
+    }
+    if (bytes.length > lyricsLimit) {
+      throw const FormatException('Choose a lyrics file up to 512 KB.');
+    }
+    final revision = DateTime.now().microsecondsSinceEpoch;
+    final path = await store.writeLyrics(
+      bytes,
+      '${id}_lyrics_${revision}_${_lyricsRevision++}',
+      format,
+    );
+    try {
+      await _saveLyrics(track, path);
+    } catch (_) {
+      await _deleteUnusedLyrics(path);
+      rethrow;
+    }
+  });
+
+  Future<void> removeLyrics(String id) => _serialize(() async {
+    final track = _byId[id];
+    if (track == null || track.lyricsPath == null) return;
+    await _saveLyrics(track, null);
+  });
+
+  Future<void> _saveLyrics(Track track, String? path) async {
+    final updated = track.copyWith(
+      lyricsPath: path,
+      clearLyricsPath: path == null,
+    );
+    final next = [
+      for (final item in _tracks) item.id == track.id ? updated : item,
+    ];
+    await store.save(next);
+    _writeTimer?.cancel();
+    _dirty = false;
+    _replace(next);
+    final oldPath = track.lyricsPath;
+    if (oldPath != null && oldPath != path) await _deleteUnusedLyrics(oldPath);
+  }
+
+  Future<void> _deleteUnusedLyrics(String path) async {
+    if (_tracks.any((track) => track.lyricsPath == path)) return;
+    try {
+      await store.deleteManagedFiles(lyrics: path);
+    } catch (_) {
+      reportWarning('An unused lyrics file could not be removed from storage.');
+    }
+  }
+
   Future<void> remove(String id) => _remove({id});
+  Future<void> removeMany(Iterable<String> ids) => _remove(ids.toSet());
   Future<void> removeAll() => _remove(null);
 
   Future<void> _remove(Set<String>? ids) => _serialize(() async {
@@ -238,11 +315,15 @@ class LibraryController extends ChangeNotifier {
         reportWarning('Some saved data could not be updated.');
       }
     }
+    final retainedLyrics = next.map((track) => track.lyricsPath).toSet();
     for (final track in removed) {
       try {
         await store.deleteManagedFiles(
           audio: track.filePath,
           art: track.artPath,
+          lyrics: retainedLyrics.contains(track.lyricsPath)
+              ? null
+              : track.lyricsPath,
         );
       } catch (_) {
         reportWarning('Some files could not be removed from storage.');

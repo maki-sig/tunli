@@ -13,6 +13,7 @@ import '../playback/player_controller.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/equalizer_sheet.dart';
+import '../widgets/lyrics_panel.dart';
 import '../widgets/playback_speed_sheet.dart';
 import '../widgets/queue_sheet.dart';
 import '../widgets/seek_bar.dart';
@@ -170,14 +171,6 @@ class _FullPlayerPageState extends State<FullPlayerPage>
                         track == null
                             ? null
                             : () => scope.library.toggleFavorite(track.id),
-                        onStop:
-                            track != null &&
-                                (player.isSourceReady || player.isLoading)
-                            ? () {
-                                unawaited(player.stop());
-                                Navigator.pop(context);
-                              }
-                            : null,
                       ),
                       Expanded(
                         child: track == null
@@ -202,9 +195,8 @@ class _FullPlayerPageState extends State<FullPlayerPage>
   Widget _header(
     BuildContext context,
     Track? track,
-    VoidCallback? onFavorite, {
-    required VoidCallback? onStop,
-  }) => GestureDetector(
+    VoidCallback? onFavorite,
+  ) => GestureDetector(
     key: const ValueKey('full-player-header'),
     behavior: HitTestBehavior.opaque,
     onVerticalDragStart: (details) {
@@ -251,20 +243,6 @@ class _FullPlayerPageState extends State<FullPlayerPage>
                   size: 20,
                 ),
               ),
-              if (onStop != null)
-                Tooltip(
-                  message: 'Stop playback',
-                  excludeFromSemantics: true,
-                  child: IconButton(
-                    key: const ValueKey('full-player-stop'),
-                    onPressed: onStop,
-                    icon: const Icon(
-                      Icons.stop_rounded,
-                      size: 20,
-                      semanticLabel: 'Stop playback',
-                    ),
-                  ),
-                ),
             ],
           ),
           Positioned(
@@ -377,6 +355,7 @@ class _PlayerBody extends StatefulWidget {
 
 class _PlayerBodyState extends State<_PlayerBody> {
   final _preview = ValueNotifier<double?>(null);
+  bool _showLyrics = false;
 
   @override
   void dispose() {
@@ -400,12 +379,21 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final queueGap = compact ? AppSpacing.l : AppSpacing.xl;
     final speedLabel = formatPlaybackSpeed(player.speed);
     final repeat = player.repeat;
-    final art = Artwork(
-      key: const ValueKey('full-player-artwork'),
-      label: track.album,
-      size: size,
-      path: track.artPath,
-    );
+    final library = AppScope.of(context).library;
+    final coverSlot = _showLyrics
+        ? LyricsPanel(
+            key: ValueKey('lyrics-${track.id}'),
+            track: track,
+            player: player,
+            library: library,
+            size: size,
+          )
+        : Artwork(
+            key: const ValueKey('full-player-artwork'),
+            label: track.album,
+            size: size,
+            path: track.artPath,
+          );
     Duration fromProgress(double value) => Duration(
       microseconds: (player.duration.inMicroseconds * value).round(),
     );
@@ -415,7 +403,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(height: topSpacing),
-          art,
+          coverSlot,
           SizedBox(height: artworkGap),
           SizedBox(
             width: size,
@@ -458,12 +446,20 @@ class _PlayerBodyState extends State<_PlayerBody> {
                     final style = context.metaText.copyWith(
                       fontFeatures: tabularFigures,
                     );
-                    return Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(clockTime(position), style: style),
-                        Text(clockTime(player.duration), style: style),
-                      ],
+                    return FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(minWidth: size),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(clockTime(position), style: style),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(clockTime(player.duration), style: style),
+                          ],
+                        ),
+                      ),
                     );
                   },
                 ),
@@ -503,6 +499,13 @@ class _PlayerBodyState extends State<_PlayerBody> {
               alignment: WrapAlignment.center,
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
+                _PlayerAction(
+                  key: const ValueKey('full-player-lyrics'),
+                  icon: Icons.lyrics_rounded,
+                  tooltip: _showLyrics ? 'Hide lyrics' : 'Lyrics',
+                  toggled: _showLyrics,
+                  onPressed: (_) => setState(() => _showLyrics = !_showLyrics),
+                ),
                 _PlayerAction(
                   key: const ValueKey('full-player-share'),
                   icon: Icons.share_outlined,

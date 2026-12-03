@@ -15,8 +15,8 @@ class AppBottomNav extends StatefulWidget {
 class _AppBottomNavState extends State<AppBottomNav> {
   static const _destinations = [
     (Icons.audiotrack_rounded, 'Tracks'),
-    (Icons.library_music_outlined, 'Library'),
-    (Icons.queue_music_rounded, 'Playlists'),
+    (Icons.queue_music_rounded, 'Library'),
+    (Icons.library_music_outlined, 'Playlists'),
     (Icons.file_upload_outlined, 'Import'),
     (Icons.settings_outlined, 'Settings'),
   ];

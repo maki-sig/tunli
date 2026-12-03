@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/constants.dart';
 import '../models/player_snapshot.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
@@ -21,8 +22,11 @@ abstract class LibraryStore {
   Future<void> savePlayer(PlayerSnapshot snapshot);
   Future<String> copyAudio(String source, String id, String extension);
   Future<String> writeArt(Uint8List bytes, String id, String extension);
-  Future<void> deleteManagedFiles({String? audio, String? art});
-  Future<int> artworkBytes(String path);
+  Future<String> writeLyrics(Uint8List bytes, String id, String extension);
+  Future<String?> readLyrics(String path);
+  Future<void> deleteManagedFiles({String? audio, String? art, String? lyrics});
+  Future<int> fileBytes(String path);
+  Future<int> artworkBytes(String path) => fileBytes(path);
 }
 
 class FileLibraryStore extends LibraryStore {
@@ -74,15 +78,7 @@ class FileLibraryStore extends LibraryStore {
       (value) => Track.fromJson(value as Map<String, dynamic>),
     );
     // App container paths can move between launches (for example on iOS).
-    return [
-      for (final track in tracks)
-        track.copyWith(
-          filePath: _managedPath('music', p.basename(track.filePath)),
-          artPath: track.artPath == null
-              ? null
-              : _managedPath('art', p.basename(track.artPath!)),
-        ),
-    ];
+    return [for (final track in tracks) _relocateTrack(track)];
   });
 
   @override
@@ -101,7 +97,7 @@ class FileLibraryStore extends LibraryStore {
           try {
             final playlist = Playlist.fromJson(value);
             if (playlist.id == Playlist.favoritesId) continue;
-            final cover = _relocatedCover(playlist.coverPath);
+            final cover = _relocatedFile('art', playlist.coverPath);
             playlists.add(
               playlist.copyWith(coverPath: cover, clearCover: cover == null),
             );
@@ -117,10 +113,22 @@ class FileLibraryStore extends LibraryStore {
         );
       });
 
-  String? _relocatedCover(String? path) {
-    if (path == null) return null;
+  Track _relocateTrack(Track track) {
+    final art = _relocatedFile('art', track.artPath);
+    final lyrics = _relocatedFile('lyrics', track.lyricsPath);
+    return track.copyWith(
+      filePath: _managedPath('music', p.basename(track.filePath)),
+      artPath: art,
+      clearArtPath: art == null,
+      lyricsPath: lyrics,
+      clearLyricsPath: lyrics == null,
+    );
+  }
+
+  String? _relocatedFile(String folder, String? path) {
+    if (path == null || path.trim().isEmpty) return null;
     try {
-      return _managedPath('art', p.basename(path));
+      return _managedPath(folder, p.basename(path));
     } on FormatException {
       return null;
     }
@@ -195,24 +203,72 @@ class FileLibraryStore extends LibraryStore {
   }
 
   @override
-  Future<void> deleteManagedFiles({String? audio, String? art}) async {
-    for (final (folder, path) in [('music', audio), ('art', art)]) {
-      if (path == null ||
-          !p.equals(p.dirname(p.normalize(path)), _path(folder))) {
-        continue;
+  Future<String> writeLyrics(
+    Uint8List bytes,
+    String id,
+    String extension,
+  ) async {
+    final target = await _destination('lyrics', id, extension);
+    try {
+      await File(target).writeAsBytes(bytes, flush: true);
+    } catch (_) {
+      await deleteManagedFiles(lyrics: target);
+      rethrow;
+    }
+    return target;
+  }
+
+  @override
+  Future<String?> readLyrics(String path) async {
+    final parent = _path('lyrics');
+    final target = p.normalize(path);
+    if (!p.equals(p.dirname(target), parent)) return null;
+    try {
+      if (await FileSystemEntity.type(parent, followLinks: false) !=
+              FileSystemEntityType.directory ||
+          await FileSystemEntity.type(target, followLinks: false) !=
+              FileSystemEntityType.file) {
+        return null;
       }
-      if (await FileSystemEntity.type(_path(folder), followLinks: false) !=
-          FileSystemEntityType.directory) {
-        continue;
+      final reader = await File(target).open();
+      try {
+        final bytes = await reader.read(lyricsLimit + 1);
+        if (bytes.length > lyricsLimit) return null;
+        return utf8.decode(bytes, allowMalformed: true);
+      } finally {
+        await reader.close();
       }
-      final type = await FileSystemEntity.type(path, followLinks: false);
-      if (type == FileSystemEntityType.link) await Link(path).delete();
-      if (type == FileSystemEntityType.file) await File(path).delete();
+    } on FileSystemException {
+      return null;
     }
   }
 
   @override
-  Future<int> artworkBytes(String path) async {
+  Future<void> deleteManagedFiles({
+    String? audio,
+    String? art,
+    String? lyrics,
+  }) async {
+    for (final (folder, path) in [
+      ('music', audio),
+      ('art', art),
+      ('lyrics', lyrics),
+    ]) {
+      if (path == null) continue;
+      final target = p.normalize(path);
+      if (!p.equals(p.dirname(target), _path(folder))) continue;
+      if (await FileSystemEntity.type(_path(folder), followLinks: false) !=
+          FileSystemEntityType.directory) {
+        continue;
+      }
+      final type = await FileSystemEntity.type(target, followLinks: false);
+      if (type == FileSystemEntityType.link) await Link(target).delete();
+      if (type == FileSystemEntityType.file) await File(target).delete();
+    }
+  }
+
+  @override
+  Future<int> fileBytes(String path) async {
     try {
       return await File(path).length();
     } on FileSystemException {
@@ -241,6 +297,7 @@ class InMemoryLibraryStore extends LibraryStore {
   PlaylistCollection _playlistCollection;
   PlayerSnapshot? snapshot;
   final _art = <String, int>{};
+  final _lyrics = <String, Uint8List>{};
 
   @override
   Future<List<Track>> load() async => List.of(_tracks);
@@ -276,9 +333,33 @@ class InMemoryLibraryStore extends LibraryStore {
   }
 
   @override
-  Future<void> deleteManagedFiles({String? audio, String? art}) async =>
-      _art.remove(art);
+  Future<String> writeLyrics(
+    Uint8List bytes,
+    String id,
+    String extension,
+  ) async {
+    final path = 'lyrics/$id.$extension';
+    _lyrics[path] = Uint8List.fromList(bytes);
+    return path;
+  }
 
   @override
-  Future<int> artworkBytes(String path) async => _art[path] ?? 0;
+  Future<String?> readLyrics(String path) async {
+    final bytes = _lyrics[path];
+    return bytes == null ? null : utf8.decode(bytes, allowMalformed: true);
+  }
+
+  @override
+  Future<void> deleteManagedFiles({
+    String? audio,
+    String? art,
+    String? lyrics,
+  }) async {
+    _art.remove(art);
+    _lyrics.remove(lyrics);
+  }
+
+  @override
+  Future<int> fileBytes(String path) async =>
+      _art[path] ?? _lyrics[path]?.length ?? 0;
 }

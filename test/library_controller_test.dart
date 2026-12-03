@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -30,11 +31,13 @@ class _RecordingStore extends InMemoryLibraryStore {
 class _CoverStore extends FileLibraryStore {
   _CoverStore(super.directory);
 
+  int saves = 0;
   String? coverBeforeSave;
   bool failSave = false;
 
   @override
   Future<void> save(List<Track> tracks) async {
+    saves++;
     if (coverBeforeSave case final path?) {
       expect(await File(path).exists(), isTrue);
     }
@@ -44,6 +47,200 @@ class _CoverStore extends FileLibraryStore {
 }
 
 void main() {
+  test(
+    'track edits commit lyrics removal with metadata and preserve shared files',
+    () async {
+      final track = testTrack('edited');
+      final other = testTrack('shared');
+      final store = _RecordingStore([]);
+      final lyrics = await store.writeLyrics(
+        Uint8List.fromList(utf8.encode('Attached')),
+        'shared',
+        'txt',
+      );
+      await store.save([
+        track.copyWith(lyricsPath: lyrics),
+        other.copyWith(lyricsPath: lyrics),
+      ]);
+      final library = LibraryController(store);
+      addTearDown(library.dispose);
+      await library.load();
+
+      Future<void> edit() => library.updateTrackDetails(
+        track.id,
+        title: 'New title',
+        artist: track.artist,
+        album: track.album,
+        genre: track.genre,
+        removeLyricsPath: lyrics,
+      );
+      store.failSave = true;
+      await expectLater(edit(), throwsA(isA<FileSystemException>()));
+      expect(library.byId(track.id)?.title, track.title);
+      expect(await library.lyricsText(track.id), 'Attached');
+      expect((await store.load()).first.lyricsPath, lyrics);
+
+      store.failSave = false;
+      final savesBefore = store.saves;
+      await edit();
+      final saved = (await store.load()).first;
+      expect(store.saves, savesBefore + 1);
+      expect(saved.title, 'New title');
+      expect(saved.lyricsPath, isNull);
+      expect(await library.lyricsText(other.id), 'Attached');
+
+      await library.setLyrics(
+        track.id,
+        bytes: Uint8List.fromList(utf8.encode('Replacement')),
+        extension: 'txt',
+      );
+      await edit();
+      expect(await library.lyricsText(track.id), 'Replacement');
+    },
+  );
+
+  test(
+    'removeMany persists once and deletes only the selected managed files',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'tunli-bulk-remove-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final store = _CoverStore(directory);
+      final source = File(p.join(directory.path, 'source.wav'));
+      await source.writeAsBytes([0, 1, 2]);
+      final tracks = [
+        for (final id in ['a', 'b', 'c'])
+          testTrack(id).copyWith(
+            filePath: await store.copyAudio(source.path, id, 'wav'),
+            artPath: await store.writeArt(fixtureCover, id, 'png'),
+          ),
+      ];
+      await store.save(tracks);
+      final library = LibraryController(store);
+      addTearDown(library.dispose);
+      await library.load();
+      final removals = <Set<String>>[];
+      library.addTracksRemovedListener((ids) async => removals.add(ids));
+      final savesBefore = store.saves;
+      await library.removeMany(['a', 'c', 'c', 'missing']);
+      expect(store.saves, savesBefore + 1);
+      expect(removals, [
+        {'a', 'c'},
+      ]);
+      expect((await store.load()).map((track) => track.id), ['b']);
+      for (final track in tracks) {
+        expect(await File(track.filePath).exists(), track.id == 'b');
+        expect(await File(track.artPath!).exists(), track.id == 'b');
+      }
+
+      await library.removeMany(['missing']);
+      await library.removeMany([]);
+      expect(store.saves, savesBefore + 1);
+      expect(removals, hasLength(1));
+    },
+  );
+
+  test(
+    'managed lyrics survive reload and clean up replacements and removals',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'tunli-lyrics-test-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final store = _CoverStore(directory);
+      final track = testTrack('lyrics');
+      await store.save([track]);
+      final library = LibraryController(store);
+      addTearDown(library.dispose);
+      await library.load();
+
+      Future<void> attach(String text, String extension) => library.setLyrics(
+        track.id,
+        bytes: Uint8List.fromList(utf8.encode(text)),
+        extension: extension,
+      );
+
+      const firstText = '[00:04] First';
+      await attach(firstText, 'LRC');
+      final first = library.byId(track.id)!.lyricsPath!;
+      expect(p.dirname(first), p.join(directory.path, 'lyrics'));
+      expect(p.extension(first), '.lrc');
+      expect(await library.lyricsText(track.id), firstText);
+      expect(
+        await library.storageUsage(),
+        track.fileSize + utf8.encode(firstText).length,
+      );
+      await library.load();
+      expect(library.byId(track.id)!.lyricsPath, first);
+
+      store.failSave = true;
+      await expectLater(
+        attach('Unsaved', 'txt'),
+        throwsA(isA<FileSystemException>()),
+      );
+      store.failSave = false;
+      expect(await library.lyricsText(track.id), firstText);
+      expect(
+        await Directory(p.dirname(first))
+            .list()
+            .map((file) => file.path)
+            .toList(),
+        [first],
+      );
+
+      await attach('New lyrics', 'txt');
+      final replacement = library.byId(track.id)!.lyricsPath!;
+      expect(replacement, isNot(first));
+      expect(await File(first).exists(), isFalse);
+      expect(await library.lyricsText(track.id), 'New lyrics');
+      await library.removeLyrics(track.id);
+      expect(await library.lyricsText(track.id), isNull);
+      expect((await store.load()).single.lyricsPath, isNull);
+      expect(await File(replacement).exists(), isFalse);
+
+      await attach('The file is removed externally', 'txt');
+      await File(library.byId(track.id)!.lyricsPath!).delete();
+      expect(await library.lyricsText(track.id), isNull);
+      await attach('Delete with track', 'txt');
+      final deleted = library.byId(track.id)!.lyricsPath!;
+      await library.remove(track.id);
+      expect(await File(deleted).exists(), isFalse);
+      expect(await store.load(), isEmpty);
+    },
+  );
+
+  test(
+    'lyrics paths relocate and reads are confined to managed files',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'tunli-lyrics-paths-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final store = FileLibraryStore(directory);
+      final misplaced = File(p.join(directory.path, 'outside.lrc'));
+      await misplaced.writeAsString('outside');
+      expect(await store.readLyrics(misplaced.path), isNull);
+      final path = await store.writeLyrics(
+        Uint8List.fromList([0xff, 0x61]),
+        'track',
+        'lrc',
+      );
+      await store.save([
+        testTrack(
+          'track',
+          lyricsPath: p.join('old-container', 'lyrics', 'track.lrc'),
+        ),
+        testTrack('bad', lyricsPath: '..', artPath: '..'),
+      ]);
+      final tracks = await store.load();
+      expect(tracks.first.lyricsPath, path);
+      expect(tracks.last.lyricsPath, isNull);
+      expect(tracks.last.artPath, isNull);
+      expect(await store.readLyrics(path), '\uFFFDa');
+    },
+  );
+
   test(
     'cover replacement rolls back on failure and removal persists',
     () async {

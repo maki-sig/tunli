@@ -14,6 +14,7 @@ Track testTrack(
   int? number,
   int addedDay = 1,
   String? artPath,
+  String? lyricsPath,
   bool? labelsFromFilename = false,
 }) => Track(
   labelsFromFilename: labelsFromFilename,
@@ -26,6 +27,7 @@ Track testTrack(
   trackNumber: number,
   filePath: '/music/$id.wav',
   artPath: artPath,
+  lyricsPath: lyricsPath,
   fileSize: 1024,
   sourceFingerprint: '$id.wav:1024',
   addedAt: DateTime.utc(2026, 1, addedDay),
