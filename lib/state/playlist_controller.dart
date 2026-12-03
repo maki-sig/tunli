@@ -99,7 +99,6 @@ class PlaylistController extends ChangeNotifier {
 
   Future<Playlist> createPlaylist({
     required String name,
-    String description = '',
     Uint8List? coverBytes,
     String? coverExtension,
   }) => _serialize(() async {
@@ -111,7 +110,6 @@ class PlaylistController extends ChangeNotifier {
     final playlist = Playlist(
       id: id,
       name: label,
-      description: description.trim(),
       coverPath: cover,
       createdAt: now,
       updatedAt: now,
@@ -123,7 +121,6 @@ class PlaylistController extends ChangeNotifier {
   Future<void> updatePlaylist(
     String id, {
     required String name,
-    required String description,
     Uint8List? newCoverBytes,
     String? newCoverExtension,
     bool removeCover = false,
@@ -136,7 +133,6 @@ class PlaylistController extends ChangeNotifier {
       final cover = await _writeCover(id, newCoverBytes, newCoverExtension);
       final updated = old.copyWith(
         name: label,
-        description: description.trim(),
         coverPath: cover,
         clearCover: removeCover && cover == null,
         updatedAt: DateTime.now().toUtc(),

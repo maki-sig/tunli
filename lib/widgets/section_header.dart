@@ -20,7 +20,7 @@ class SectionHeader extends StatelessWidget {
         Expanded(
           child: Semantics(
             header: true,
-            child: Text(label.toUpperCase(), style: context.sectionText),
+            child: Text(label, style: context.sectionText),
           ),
         ),
         ?trailing,

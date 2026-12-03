@@ -62,13 +62,11 @@ void main() {
       );
       final first = await playlists.createPlaylist(
         name: '  Night Drive ',
-        description: '  Late-night drive ',
         coverBytes: fixtureCover,
         coverExtension: 'png',
       );
       final original = first.coverPath!;
       expect(first.name, 'Night Drive');
-      expect(first.description, 'Late-night drive');
       expect(first.updatedAt, first.createdAt);
       expect(await store.artworkBytes(original), fixtureCover.length);
       expect((await store.loadPlaylists()).playlists.single, first);
@@ -76,12 +74,10 @@ void main() {
       await playlists.updatePlaylist(
         first.id,
         name: ' Midnight ',
-        description: '  ',
         newCoverBytes: fixtureCover,
       );
       final updated = playlists.byId(first.id)!;
       expect(updated.name, 'Midnight');
-      expect(updated.description, isEmpty);
       expect(updated.createdAt, first.createdAt);
       expect(updated.coverPath, isNot(original));
       expect(await store.artworkBytes(original), 0);
@@ -90,7 +86,6 @@ void main() {
       await playlists.updatePlaylist(
         first.id,
         name: updated.name,
-        description: updated.description,
         removeCover: true,
       );
       expect(playlists.byId(first.id)?.coverPath, isNull);
@@ -118,7 +113,6 @@ void main() {
       playlists.updatePlaylist(
         item.id,
         name: 'Unsaved',
-        description: '',
         newCoverBytes: fixtureCover,
       ),
       throwsStateError,
@@ -135,7 +129,7 @@ void main() {
     );
     expect(await store.artworkBytes(store.lastCover!), 0);
     store.rejectSave = false;
-    await playlists.updatePlaylist(item.id, name: 'Saved', description: '');
+    await playlists.updatePlaylist(item.id, name: 'Saved');
     expect((await store.loadPlaylists()).playlists.single.name, 'Saved');
   });
 
@@ -201,12 +195,7 @@ void main() {
   test('manual mutations aimed at Favorites are silent no-ops', () async {
     final revision = playlists.revision;
     const id = Playlist.favoritesId;
-    await playlists.updatePlaylist(
-      id,
-      name: '',
-      description: '',
-      newCoverBytes: Uint8List(0),
-    );
+    await playlists.updatePlaylist(id, name: '', newCoverBytes: Uint8List(0));
     await playlists.deletePlaylist(id);
     await playlists.addTracks(id, [a.id]);
     await playlists.removeTrack(id, a.id);
@@ -333,7 +322,6 @@ void main() {
       final item = Playlist(
         id: 'mix',
         name: 'Mix',
-        description: 'Description',
         trackIds: [a.id, b.id],
         coverPath: p.join(dir.path, 'old', 'cover.png'),
         createdAt: now,
@@ -371,6 +359,7 @@ void main() {
             Playlist.favorites([b.id]).toJson(),
             {
               ...item.toJson(),
+              'description': 'Old saved description',
               'trackIds': [a.id, 42, a.id, b.id],
               'createdAt': 'invalid',
             },
@@ -380,6 +369,18 @@ void main() {
       final legacy = await fileStore.loadPlaylists();
       expect(legacy.layout, PlaylistLayout.list);
       final repaired = legacy.playlists.single;
+      expect(repaired.id, item.id);
+      expect(repaired.name, item.name);
+      expect(repaired.coverPath, expectedPath);
+      await fileStore.savePlaylists(legacy);
+      final rewritten =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      expect(rewritten['version'], 1);
+      expect((rewritten['playlists'] as List).single, repaired.toJson());
+      expect(
+        (rewritten['playlists'] as List).single,
+        isNot(contains('description')),
+      );
       await file.writeAsString(jsonEncode({...json, 'layout': 'unknown'}));
       expect((await fileStore.loadPlaylists()).layout, PlaylistLayout.list);
       expect(repaired.trackIds, [a.id, b.id]);

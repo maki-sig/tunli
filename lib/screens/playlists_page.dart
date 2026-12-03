@@ -7,9 +7,14 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/playlist.dart';
 import '../models/track.dart';
+import '../models/track_filter.dart';
+import '../state/playlist_query.dart';
+import '../state/track_query.dart';
 import '../widgets/add_songs_sheet.dart';
 import '../widgets/playlist_cover.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/filter_sheet.dart';
+import '../widgets/query_action_row.dart';
 import '../widgets/track_tile.dart';
 import 'edit_playlist_page.dart';
 
@@ -27,7 +32,41 @@ class PlaylistsPage extends StatefulWidget {
   State<PlaylistsPage> createState() => _PlaylistsPageState();
 }
 
-class _PlaylistsPageState extends State<PlaylistsPage> {
+mixin _PlaylistSearch<T extends StatefulWidget> on State<T> {
+  final _search = TextEditingController();
+  Timer? _timer;
+  String _query = '';
+
+  Duration get _debounce;
+
+  void _searchChanged(String value) {
+    _timer?.cancel();
+    if (value.isEmpty || _debounce == Duration.zero) {
+      setState(() => _query = value);
+    } else {
+      _timer = Timer(_debounce, () => setState(() => _query = value));
+    }
+  }
+
+  void _clearSearch() {
+    _search.clear();
+    _searchChanged('');
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+}
+
+class _PlaylistsPageState extends State<PlaylistsPage>
+    with _PlaylistSearch<PlaylistsPage> {
+  PlaylistFilter _filter = const PlaylistFilter();
+
+  @override
+  Duration get _debounce => widget.debounce;
   String? _selectedId;
 
   void _back() => setState(() => _selectedId = null);
@@ -69,7 +108,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         onSave: (edit) async {
           await playlists.createPlaylist(
             name: edit.name,
-            description: edit.description,
+
             coverBytes: edit.newCoverBytes,
             coverExtension: edit.newCoverExtension,
           );
@@ -79,6 +118,11 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
       label: const Text('New playlist'),
     );
 
+    final visible = queryPlaylists(
+      playlists.displayedPlaylists,
+      _query,
+      _filter,
+    );
     final layout = playlists.layout;
     final palette = context.palette;
     return Column(
@@ -101,7 +145,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
 
               const SizedBox(height: AppSpacing.s),
               Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.start,
                 children: [
                   SizedBox(
                     width: 2 * kMinInteractiveDimension,
@@ -159,42 +203,85 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
                   Flexible(child: create),
                 ],
               ),
+              const SizedBox(height: AppSpacing.s),
+              QueryActionRow(
+                keyPrefix: 'playlists',
+                searchLabel: 'Search playlists',
+                filterLabel: 'Filter playlists',
+                sortLabel: 'Sort playlists',
+                search: _search,
+                onSearchChanged: _searchChanged,
+                activeFilters: _filter.nonEmptyOnly ? 1 : 0,
+                onFilter: () async {
+                  final result = await showPlaylistFilters(
+                    context,
+                    _filter.nonEmptyOnly,
+                  );
+                  if (mounted && result != null) {
+                    setState(
+                      () => _filter = _filter.copyWith(nonEmptyOnly: result),
+                    );
+                  }
+                },
+                sorts: {
+                  for (final sort in PlaylistSort.values) sort: sort.label,
+                },
+                sort: _filter.sort,
+                descending: _filter.descending,
+                onSort: (sort, descending) => setState(
+                  () => _filter = _filter.copyWith(
+                    sort: sort,
+                    descending: descending,
+                  ),
+                ),
+              ),
             ],
           ),
         ),
         Expanded(
-          child: AnimatedSwitcher(
-            duration: MediaQuery.disableAnimationsOf(context)
-                ? Duration.zero
-                : const Duration(milliseconds: 200),
-            switchInCurve: Curves.easeInOut,
-            switchOutCurve: Curves.easeInOut,
-            layoutBuilder: (current, previous) => Stack(
-              fit: StackFit.expand,
-              children: [
-                for (final child in previous)
-                  ExcludeSemantics(
-                    child: ExcludeFocus(child: IgnorePointer(child: child)),
+          child: visible.isEmpty
+              ? _noMatches(
+                  title: 'No matching playlists',
+                  clearSearch: _query.trim().isNotEmpty ? _clearSearch : null,
+                  clearFilters: _filter.nonEmptyOnly
+                      ? () => setState(
+                          () => _filter = _filter.copyWith(nonEmptyOnly: false),
+                        )
+                      : null,
+                )
+              : AnimatedSwitcher(
+                  duration: MediaQuery.disableAnimationsOf(context)
+                      ? Duration.zero
+                      : const Duration(milliseconds: 200),
+                  switchInCurve: Curves.easeInOut,
+                  switchOutCurve: Curves.easeInOut,
+                  layoutBuilder: (current, previous) => Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      for (final child in previous)
+                        ExcludeSemantics(
+                          child: ExcludeFocus(
+                            child: IgnorePointer(child: child),
+                          ),
+                        ),
+                      ?current,
+                    ],
                   ),
-                ?current,
-              ],
-            ),
-            child: KeyedSubtree(
-              key: ValueKey(layout),
-              child: switch (layout) {
-                PlaylistLayout.list => _listRows(scope),
-                PlaylistLayout.grid => _grid(scope),
-              },
-            ),
-          ),
+                  child: KeyedSubtree(
+                    key: ValueKey(layout),
+                    child: switch (layout) {
+                      PlaylistLayout.list => _listRows(scope, visible),
+                      PlaylistLayout.grid => _grid(scope, visible),
+                    },
+                  ),
+                ),
         ),
       ],
     );
   }
 
-  Widget _listRows(AppScope scope) {
+  Widget _listRows(AppScope scope, List<Playlist> all) {
     final playlists = scope.playlists;
-    final all = playlists.displayedPlaylists;
     return ListView.builder(
       key: const PageStorageKey('playlists-list'),
       primary: false,
@@ -202,10 +289,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
       itemCount: all.length,
       itemBuilder: (context, index) {
         final item = all[index];
-        final summary = [
-          _summary(playlists.tracksOf(item)),
-          if (item.description.isNotEmpty) item.description,
-        ].join(' · ');
+        final summary = _summary(playlists.tracksOf(item));
         return ListTile(
           key: ValueKey('playlist-row-${item.id}'),
           contentPadding: const EdgeInsets.symmetric(
@@ -240,10 +324,9 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
     );
   }
 
-  Widget _grid(AppScope scope) => LayoutBuilder(
+  Widget _grid(AppScope scope, List<Playlist> all) => LayoutBuilder(
     builder: (context, constraints) {
       final playlists = scope.playlists;
-      final all = playlists.displayedPlaylists;
       final columns = switch (constraints.maxWidth) {
         < 640 => 2,
         < 900 => 3,
@@ -274,9 +357,7 @@ class _PlaylistsPageState extends State<PlaylistsPage> {
         itemBuilder: (context, index) {
           final item = all[index];
           final tracks = playlists.tracksOf(item);
-          final summary = item.description.isEmpty
-              ? _summary(tracks)
-              : '${countLabel(tracks.length, 'track')} · ${item.description}';
+          final summary = _summary(tracks);
           return _PlaylistCard(
             key: ValueKey('playlist-card-${item.id}'),
             playlist: item,
@@ -334,7 +415,7 @@ class _PlaylistCard extends StatelessWidget {
   );
 }
 
-class _PlaylistDetail extends StatelessWidget {
+class _PlaylistDetail extends StatefulWidget {
   const _PlaylistDetail({
     super.key,
     required this.playlist,
@@ -346,6 +427,20 @@ class _PlaylistDetail extends StatelessWidget {
   final Duration debounce;
   final VoidCallback onBack;
 
+  @override
+  State<_PlaylistDetail> createState() => _PlaylistDetailState();
+}
+
+class _PlaylistDetailState extends State<_PlaylistDetail>
+    with _PlaylistSearch<_PlaylistDetail> {
+  TrackFilter _filter = const TrackFilter();
+  bool _showQuery = false;
+
+  Playlist get playlist => widget.playlist;
+
+  @override
+  Duration get _debounce => widget.debounce;
+
   Future<void> _edit(BuildContext context) {
     final playlists = AppScope.of(context).playlists;
     return openPlaylistEditor(
@@ -354,7 +449,7 @@ class _PlaylistDetail extends StatelessWidget {
       onSave: (edit) => playlists.updatePlaylist(
         playlist.id,
         name: edit.name,
-        description: edit.description,
+
         newCoverBytes: edit.newCoverBytes,
         newCoverExtension: edit.newCoverExtension,
         removeCover: edit.removeCover,
@@ -387,7 +482,7 @@ class _PlaylistDetail extends StatelessWidget {
     if (confirmed != true || !context.mounted) return;
     try {
       await playlists.deletePlaylist(playlist.id);
-      if (context.mounted) onBack();
+      if (context.mounted) widget.onBack();
     } catch (_) {
       playlists.reportWarning('The playlist could not be deleted.');
     }
@@ -398,7 +493,7 @@ class _PlaylistDetail extends StatelessWidget {
     final selected = await showAddSongsSheet(
       context,
       existingTrackIds: playlist.trackIds.toSet(),
-      debounce: debounce,
+      debounce: _debounce,
     );
     if (selected == null || selected.isEmpty) return;
     try {
@@ -411,7 +506,8 @@ class _PlaylistDetail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scope = AppScope.of(context);
-    final tracks = scope.playlists.tracksOf(playlist);
+    final allTracks = scope.playlists.tracksOf(playlist);
+    final tracks = queryTracks(allTracks, _query, _filter);
     final size = MediaQuery.sizeOf(context);
     final coverSize = size.width < 480 || size.height < 650 ? 72.0 : 96.0;
 
@@ -424,13 +520,12 @@ class _PlaylistDetail extends StatelessWidget {
       ),
     );
 
-    final add = OutlinedButton.icon(
-      key: const ValueKey('playlist-add-songs'),
-      onPressed: () => _addSongs(context),
-      icon: const Icon(Icons.add, size: 18),
-      label: const Text('Add songs'),
-    );
+    final playFirst = tracks.isEmpty ? null : () => play(tracks.first);
+    const playIcon = Icon(Icons.play_arrow_rounded, size: 18);
+    const playLabel = Text('Play');
+
     return CustomScrollView(
+      key: const ValueKey('playlist-detail-scroll'),
       slivers: [
         SliverToBoxAdapter(
           child: Padding(
@@ -443,7 +538,7 @@ class _PlaylistDetail extends StatelessWidget {
                     IconButton(
                       tooltip: 'Back to playlists',
                       icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                      onPressed: onBack,
+                      onPressed: widget.onBack,
                     ),
                     const SizedBox(width: AppSpacing.s),
                     Expanded(
@@ -498,17 +593,9 @@ class _PlaylistDetail extends StatelessWidget {
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),
-                          if (playlist.description.isNotEmpty) ...[
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              playlist.description,
-                              style: context.metaText,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ],
+
                           const SizedBox(height: AppSpacing.xs),
-                          Text(_summary(tracks), style: context.metaText),
+                          Text(_summary(allTracks), style: context.metaText),
                         ],
                       ),
                     ),
@@ -520,11 +607,9 @@ class _PlaylistDetail extends StatelessWidget {
                   runSpacing: AppSpacing.s,
                   children: [
                     FilledButton.icon(
-                      onPressed: tracks.isEmpty
-                          ? null
-                          : () => play(tracks.first),
-                      icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                      label: const Text('Play'),
+                      onPressed: playFirst,
+                      icon: playIcon,
+                      label: playLabel,
                     ),
                     OutlinedButton.icon(
                       onPressed: tracks.isEmpty
@@ -533,14 +618,74 @@ class _PlaylistDetail extends StatelessWidget {
                       icon: const Icon(Icons.shuffle_rounded, size: 18),
                       label: const Text('Shuffle'),
                     ),
-                    if (!playlist.isSystem) add,
+                    if (!playlist.isSystem)
+                      IconButton(
+                        key: const ValueKey('playlist-add-songs'),
+                        tooltip: 'Add songs',
+                        onPressed: () => _addSongs(context),
+                        icon: const Icon(Icons.add_rounded, size: 20),
+                        style: context.palette.searchActionStyle,
+                      ),
+                    DetailSearchToggle(
+                      key: const ValueKey('playlist-detail-search-toggle'),
+                      expanded: _showQuery,
+                      onPressed: () {
+                        if (_showQuery) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                        }
+                        setState(() => _showQuery = !_showQuery);
+                      },
+                    ),
                   ],
                 ),
+                if (_showQuery) ...[
+                  const SizedBox(height: AppSpacing.m),
+                  QueryActionRow(
+                    keyPrefix: 'playlist-detail',
+                    searchLabel: 'Search playlist tracks',
+                    filterLabel: 'Filter playlist tracks',
+                    sortLabel: 'Sort tracks',
+                    search: _search,
+                    onSearchChanged: _searchChanged,
+                    activeFilters: _filter.activeCount,
+                    onFilter: () async {
+                      final genres =
+                          allTracks.map((track) => track.genre).toSet().toList()
+                            ..sort(compareLabels);
+                      final artists =
+                          allTracks
+                              .map((track) => track.artist)
+                              .toSet()
+                              .toList()
+                            ..sort(compareLabels);
+                      final result = await showTrackFilters(
+                        context,
+                        _filter,
+                        genres,
+                        artists,
+                      );
+                      if (mounted && result != null) {
+                        setState(() => _filter = result);
+                      }
+                    },
+                    sorts: {
+                      for (final sort in TrackSort.values) sort: sort.label,
+                    },
+                    sort: _filter.sort,
+                    descending: _filter.descending,
+                    onSort: (sort, descending) => setState(
+                      () => _filter = _filter.copyWith(
+                        sort: sort,
+                        descending: descending,
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         ),
-        if (tracks.isEmpty)
+        if (allTracks.isEmpty)
           SliverToBoxAdapter(
             child: playlist.isSystem
                 ? const EmptyState(
@@ -553,6 +698,21 @@ class _PlaylistDetail extends StatelessWidget {
                     title: 'This playlist is empty',
                     message: 'Add songs from your library.',
                   ),
+          )
+        else if (tracks.isEmpty)
+          SliverToBoxAdapter(
+            child: _noMatches(
+              title: 'No matching tracks',
+              clearSearch: _query.trim().isNotEmpty ? _clearSearch : null,
+              clearFilters: _filter.activeCount == 0
+                  ? null
+                  : () => setState(
+                      () => _filter = TrackFilter(
+                        sort: _filter.sort,
+                        descending: _filter.descending,
+                      ),
+                    ),
+            ),
           )
         else
           SliverList.builder(
@@ -586,6 +746,22 @@ class _PlaylistDetail extends StatelessWidget {
     );
   }
 }
+
+Widget _noMatches({
+  required String title,
+  VoidCallback? clearSearch,
+  VoidCallback? clearFilters,
+}) => EmptyState(
+  icon: Icons.search_off,
+  title: title,
+  message: 'Try a different search or change your filters.',
+  actions: [
+    if (clearSearch != null)
+      TextButton(onPressed: clearSearch, child: const Text('Clear search')),
+    if (clearFilters != null)
+      TextButton(onPressed: clearFilters, child: const Text('Clear filters')),
+  ],
+);
 
 String _summary(List<Track> tracks) {
   final duration = tracks.fold(

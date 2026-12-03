@@ -16,6 +16,8 @@ import '../widgets/filter_sheet.dart';
 import '../widgets/search_field.dart';
 import '../widgets/track_tile.dart';
 
+enum _SortAction { toggleDescending }
+
 class TracksPage extends StatefulWidget {
   const TracksPage({
     super.key,
@@ -226,39 +228,14 @@ class _TracksPageState extends State<TracksPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: FittedBox(
-                                  fit: BoxFit.scaleDown,
-                                  alignment: Alignment.centerLeft,
-                                  child: Semantics(
-                                    header: true,
-                                    child: const Text(
-                                      'Tracks',
-                                      style: pageTitle,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: AppSpacing.s),
-                              OutlinedButton(
-                                onPressed: tracks.isEmpty
-                                    ? null
-                                    : () => play(tracks.first, shuffle: false),
-                                child: const Text('Play all'),
-                              ),
-                              IconButton(
-                                tooltip: 'Shuffle tracks',
-                                icon: const Icon(
-                                  Icons.shuffle_rounded,
-                                  size: 22,
-                                ),
-                                onPressed: tracks.isEmpty
-                                    ? null
-                                    : () => play(tracks.first, shuffle: true),
-                              ),
-                            ],
+                          Semantics(
+                            header: true,
+                            child: const Text(
+                              'Tracks',
+                              style: pageTitle,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                           const SizedBox(height: AppSpacing.xs),
                           Text(
@@ -291,7 +268,7 @@ class _TracksPageState extends State<TracksPage> {
                         IconButton(
                           key: const ValueKey('tracks-filter'),
                           style: context.palette.searchActionStyle,
-                          tooltip: 'Filter and sort tracks',
+                          tooltip: 'Filter tracks',
                           icon: Badge(
                             isLabelVisible: _filter.activeCount > 0,
                             backgroundColor: context.palette.primary,
@@ -316,6 +293,48 @@ class _TracksPageState extends State<TracksPage> {
                               _setFilter(result);
                             }
                           },
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        PopupMenuButton<Object>(
+                          key: const ValueKey('tracks-sort'),
+                          tooltip: 'Sort tracks',
+                          icon: const Icon(Icons.sort_rounded, size: 21),
+                          style: context.palette.searchActionStyle,
+                          padding: EdgeInsets.zero,
+                          popUpAnimationStyle: modalAnimation(context),
+                          onSelected: (choice) => _setFilter(switch (choice) {
+                            final TrackSort sort => _filter.copyWith(
+                              sort: sort,
+                              descending: _filter.descending,
+                            ),
+                            _ => _filter.copyWith(
+                              descending: !_filter.descending,
+                            ),
+                          }),
+                          itemBuilder: (_) => [
+                            for (final sort in TrackSort.values)
+                              CheckedPopupMenuItem(
+                                value: sort,
+                                checked: _filter.sort == sort,
+                                child: Text(sort.label),
+                              ),
+                            const PopupMenuDivider(),
+                            CheckedPopupMenuItem(
+                              value: _SortAction.toggleDescending,
+                              checked: _filter.descending,
+                              child: const Text('Descending'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        IconButton(
+                          key: const ValueKey('tracks-shuffle'),
+                          style: context.palette.searchActionStyle,
+                          tooltip: 'Shuffle tracks',
+                          icon: const Icon(Icons.shuffle_rounded, size: 21),
+                          onPressed: tracks.isEmpty
+                              ? null
+                              : () => play(tracks.first, shuffle: true),
                         ),
                       ],
                     ),

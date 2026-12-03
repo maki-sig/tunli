@@ -8,7 +8,7 @@ import '../widgets/artwork.dart';
 
 typedef PlaylistEdit = ({
   String name,
-  String description,
+
   Uint8List? newCoverBytes,
   String? newCoverExtension,
   bool removeCover,
@@ -36,7 +36,6 @@ class _PlaylistEditor extends StatefulWidget {
 }
 
 class _PlaylistEditorState extends State<_PlaylistEditor> {
-  static const _fieldGap = AppSpacing.m;
   static const _buttonHeight = 40.0;
   static const _buttonStyle = ButtonStyle(
     minimumSize: WidgetStatePropertyAll(Size(controlHeight, _buttonHeight)),
@@ -47,9 +46,7 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
   );
   final _form = GlobalKey<FormState>();
   late final _name = TextEditingController(text: widget.playlist?.name);
-  late final _description = TextEditingController(
-    text: widget.playlist?.description,
-  );
+
   bool _saving = false,
       _picking = false,
       _removeCover = false,
@@ -77,7 +74,7 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
     try {
       await widget.onSave((
         name: _name.text.trim(),
-        description: _description.text.trim(),
+
         newCoverBytes: _cover?.bytes,
         newCoverExtension: _cover?.extension,
         removeCover: _removeCover,
@@ -118,7 +115,7 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
   @override
   void dispose() {
     _name.dispose();
-    _description.dispose();
+
     super.dispose();
   }
 
@@ -219,7 +216,7 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
                 children: [
                   _coverSection(),
                   const SizedBox(height: AppSpacing.l),
-                  LayoutBuilder(builder: _formFields),
+                  LayoutBuilder(builder: _nameField),
                 ],
               ),
             ),
@@ -229,33 +226,17 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
     ),
   );
 
-  Widget _formFields(BuildContext _, BoxConstraints constraints) {
-    final labelWidth = constraints.maxWidth < 420 ? 88.0 : 104.0;
-    return Column(
-      children: [
-        _fieldRow('Name', labelWidth, description: false),
-        const SizedBox(height: _fieldGap),
-        _fieldRow('Description', labelWidth, description: true),
-      ],
-    );
-  }
-
-  Widget _fieldRow(
-    String label,
-    double labelWidth, {
-    required bool description,
-  }) => Row(
+  Widget _nameField(BuildContext context, BoxConstraints constraints) => Row(
     crossAxisAlignment: CrossAxisAlignment.start,
     children: [
       SizedBox(
-        width: labelWidth,
+        width: constraints.maxWidth < 420 ? 88 : 104,
         child: Padding(
           padding: const EdgeInsets.only(top: AppSpacing.m),
           child: ExcludeSemantics(
             child: Text(
-              label,
+              'Name',
               style: labelText.copyWith(color: context.palette.muted),
-              maxLines: 2,
             ),
           ),
         ),
@@ -263,34 +244,48 @@ class _PlaylistEditorState extends State<_PlaylistEditor> {
       const SizedBox(width: AppSpacing.m),
       Expanded(
         child: Semantics(
-          label: description ? 'Description' : 'Playlist name',
-          child: TextFormField(
-            key: ValueKey(
-              description ? 'playlist-description' : 'playlist-name',
+          label: 'Playlist name',
+          child: ValueListenableBuilder(
+            valueListenable: _name,
+            builder: (context, value, _) => TextFormField(
+              key: const ValueKey('playlist-name'),
+              controller: _name,
+              enabled: !_saving,
+              style: bodyText,
+              decoration: InputDecoration(
+                isDense: true,
+                contentPadding: const EdgeInsets.all(10),
+                errorMaxLines: 2,
+                suffixIconConstraints: const BoxConstraints(
+                  minWidth: 36,
+                  minHeight: 36,
+                ),
+                suffixIcon: value.text.isEmpty
+                    ? null
+                    : TextFieldTapRegion(
+                        child: ExcludeFocus(
+                          child: IconButton(
+                            tooltip: 'Clear playlist name',
+                            icon: const Icon(Icons.close_rounded, size: 18),
+                            padding: EdgeInsets.zero,
+                            constraints: const BoxConstraints.tightFor(
+                              width: 32,
+                              height: 32,
+                            ),
+                            onPressed: _saving ? null : _name.clear,
+                          ),
+                        ),
+                      ),
+              ),
+              inputFormatters: [LengthLimitingTextInputFormatter(80)],
+              textInputAction: TextInputAction.done,
+              validator: (value) => (value ?? '').trim().isEmpty
+                  ? 'Enter a playlist name.'
+                  : null,
+              onTapOutside: (_) =>
+                  FocusManager.instance.primaryFocus?.unfocus(),
+              onFieldSubmitted: (_) => _save(),
             ),
-            controller: description ? _description : _name,
-            enabled: !_saving,
-            style: bodyText,
-            decoration: const InputDecoration(
-              isDense: true,
-              contentPadding: EdgeInsets.all(10),
-              errorMaxLines: 2,
-            ),
-            minLines: description ? 2 : 1,
-            maxLines: description ? 4 : 1,
-            inputFormatters: [
-              LengthLimitingTextInputFormatter(description ? 500 : 80),
-            ],
-            textInputAction: description
-                ? TextInputAction.done
-                : TextInputAction.next,
-            validator: description
-                ? null
-                : (value) => (value ?? '').trim().isEmpty
-                      ? 'Enter a playlist name.'
-                      : null,
-            onTapOutside: (_) => FocusManager.instance.primaryFocus?.unfocus(),
-            onFieldSubmitted: description ? (_) => _save() : null,
           ),
         ),
       ),

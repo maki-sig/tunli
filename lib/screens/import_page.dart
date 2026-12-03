@@ -8,13 +8,15 @@ import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../data/import_service.dart';
 import '../data/youtube_downloader.dart';
-import '../state/library_controller.dart';
+
 import '../widgets/artwork.dart';
 import '../widgets/section_header.dart';
 import 'edit_track_details_page.dart';
 
 class ImportPage extends StatefulWidget {
-  const ImportPage({super.key});
+  const ImportPage({super.key, required this.storageBusy});
+
+  final ValueNotifier<bool> storageBusy;
 
   @override
   State<ImportPage> createState() => _ImportPageState();
@@ -26,17 +28,14 @@ class _ImportPageState extends State<ImportPage> {
   final _files = <ImportFile>[];
   final _ytUrl = TextEditingController();
   ImportService? _importer;
-  Object? _storageSnapshot;
-  Future<int>? _storage;
-  bool _reading = false, _importing = false, _removing = false, _cancel = false;
+  bool _reading = false, _importing = false, _cancel = false;
   int _processed = 0, _total = 0;
   bool _downloading = false;
   bool _editing = false;
   String? _ytError;
   YouTubeDownloadProgress? _ytProgress;
 
-  bool get _busy =>
-      _reading || _importing || _removing || _downloading || _editing;
+  bool get _busy => _reading || _importing || _downloading || _editing;
 
   String get _ytLabel {
     final fraction = _ytProgress?.fraction;
@@ -178,7 +177,22 @@ class _ImportPageState extends State<ImportPage> {
     final selected = _files
         .where((file) => file.status == ImportStatus.ready)
         .toList();
-    if (selected.isEmpty) return;
+    if (selected.isEmpty || _busy || widget.storageBusy.value) return;
+    widget.storageBusy.value = true;
+    try {
+      await _commitImport(importer, selected);
+    } finally {
+      if (mounted) {
+        widget.storageBusy.value = false;
+        if (_importing) setState(() => _importing = false);
+      }
+    }
+  }
+
+  Future<void> _commitImport(
+    ImportService importer,
+    List<ImportFile> selected,
+  ) async {
     setState(() {
       _importing = true;
       _cancel = false;
@@ -283,43 +297,6 @@ class _ImportPageState extends State<ImportPage> {
     }
   }
 
-  Future<void> _removeAll() async {
-    final library = _importer!.library;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      animationStyle: modalAnimation(context),
-      builder: (context) => AlertDialog(
-        titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-        contentPadding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
-        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
-        title: const Text('Remove all music?'),
-        content: const Text(
-          'All tracks and artwork stored by Tunli will be removed.',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: context.palette.error),
-            child: const Text('Remove all'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true) return;
-    setState(() => _removing = true);
-    try {
-      await library.removeAll();
-    } catch (_) {
-      library.reportWarning('The library could not be cleared.');
-    } finally {
-      if (mounted) setState(() => _removing = false);
-    }
-  }
-
   @override
   void dispose() {
     _ytUrl.dispose();
@@ -364,15 +341,15 @@ class _ImportPageState extends State<ImportPage> {
                       ),
                     ),
                   ),
-                  _sectionHeader('From this device'),
+                  _sectionHeader('From This Device'),
                   SliverToBoxAdapter(
                     child: _localCard(importer.supportsFolders),
                   ),
-                  _sectionHeader('Download from YT URL'),
+                  _sectionHeader('Download From YT URL'),
                   SliverToBoxAdapter(child: _urlCard()),
                   if (_files.isNotEmpty) ...[
                     _sectionHeader(
-                      'Pending files',
+                      'Pending Files',
                       trailing: TextButton(
                         onPressed: _busy ? null : _clear,
                         child: const Text('Clear list'),
@@ -404,8 +381,7 @@ class _ImportPageState extends State<ImportPage> {
                       },
                     ),
                   ],
-                  _sectionHeader('Storage'),
-                  SliverToBoxAdapter(child: _storageCard(importer.library)),
+
                   const SliverToBoxAdapter(
                     child: SizedBox(height: AppSpacing.xl),
                   ),
@@ -532,34 +508,6 @@ class _ImportPageState extends State<ImportPage> {
     ),
   );
 
-  Widget _storageCard(LibraryController library) {
-    if (!identical(library.tracks, _storageSnapshot)) {
-      _storageSnapshot = library.tracks;
-      _storage = library.storageUsage();
-    }
-    return _card(
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: AppSpacing.m,
-        children: [
-          FutureBuilder<int>(
-            future: _storage,
-            builder: (context, snapshot) => Text(
-              '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
-              style: context.metaText.copyWith(fontFeatures: tabularFigures),
-            ),
-          ),
-          TextButton(
-            onPressed: _busy || library.tracks.isEmpty ? null : _removeAll,
-            style: TextButton.styleFrom(foregroundColor: context.palette.muted),
-            child: const Text('Remove all'),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _actionBar(int ready, int bytes) {
     final duration = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
@@ -631,13 +579,18 @@ class _ImportPageState extends State<ImportPage> {
                                   child: const Text('Cancel'),
                                 )
                               else
-                                FilledButton(
-                                  onPressed: _busy || ready == 0
-                                      ? null
-                                      : _import,
-                                  child: Text(
-                                    'Import ${countLabel(ready, 'track')}',
-                                  ),
+                                ValueListenableBuilder(
+                                  valueListenable: widget.storageBusy,
+                                  builder: (context, storageBusy, _) =>
+                                      FilledButton(
+                                        onPressed:
+                                            _busy || ready == 0 || storageBusy
+                                            ? null
+                                            : _import,
+                                        child: Text(
+                                          'Import ${countLabel(ready, 'track')}',
+                                        ),
+                                      ),
                                 ),
                             ],
                           ),

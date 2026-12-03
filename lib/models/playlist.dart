@@ -22,7 +22,6 @@ class Playlist {
   Playlist({
     required this.id,
     required this.name,
-    this.description = '',
     Iterable<String> trackIds = const [],
     this.coverPath,
     required this.createdAt,
@@ -33,7 +32,7 @@ class Playlist {
   static const favoritesId = 'favorites';
   static const favoritesName = 'Favorites';
 
-  final String id, name, description;
+  final String id, name;
   final List<String> trackIds;
   final String? coverPath;
   final DateTime createdAt, updatedAt;
@@ -55,7 +54,6 @@ class Playlist {
 
   Playlist copyWith({
     String? name,
-    String? description,
     Iterable<String>? trackIds,
     String? coverPath,
     bool clearCover = false,
@@ -63,7 +61,6 @@ class Playlist {
   }) => Playlist(
     id: id,
     name: name ?? this.name,
-    description: description ?? this.description,
     trackIds: trackIds ?? this.trackIds,
     coverPath: clearCover ? null : coverPath ?? this.coverPath,
     createdAt: createdAt,
@@ -81,7 +78,6 @@ class Playlist {
     return Playlist(
       id: id,
       name: name,
-      description: _text(json['description']) ?? '',
       trackIds: ids is List
           ? ids.whereType<String>().where((id) => id.trim().isNotEmpty)
           : const [],
@@ -94,7 +90,6 @@ class Playlist {
   Map<String, Object?> toJson() => {
     'id': id,
     'name': name,
-    'description': description,
     'trackIds': trackIds,
     'coverPath': coverPath,
     'createdAt': createdAt.toUtc().toIso8601String(),

@@ -17,6 +17,30 @@ Future<TrackFilter?> showTrackFilters(
       _TrackFilters(filter: filter, genres: genres, artists: artists),
 );
 
+Future<bool?> showPlaylistFilters(BuildContext context, bool nonEmptyOnly) =>
+    showModalBottomSheet<bool>(
+      context: context,
+      useSafeArea: true,
+      sheetAnimationStyle: modalAnimation(context),
+      builder: (_) {
+        var enabled = nonEmptyOnly;
+        return StatefulBuilder(
+          builder: (context, setState) => _FilterLayout(
+            title: 'Filter playlists',
+            reset: () => setState(() => enabled = false),
+            apply: () => Navigator.pop(context, enabled),
+            children: [
+              SwitchListTile(
+                title: const Text('Non-empty only'),
+                value: enabled,
+                onChanged: (value) => setState(() => enabled = value),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
 Future<Set<String>?> showGenreFilters(
   BuildContext context,
   Set<String> current,
@@ -249,8 +273,10 @@ class _FilterLayout extends StatelessWidget {
               horizontal: AppSpacing.edge,
               vertical: AppSpacing.s,
             ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            child: OverflowBar(
+              alignment: MainAxisAlignment.spaceBetween,
+              overflowAlignment: OverflowBarAlignment.end,
+              overflowSpacing: AppSpacing.xs,
               children: [
                 TextButton(onPressed: reset, child: const Text('Clear all')),
                 FilledButton(

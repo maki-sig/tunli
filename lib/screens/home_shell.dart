@@ -19,6 +19,13 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _index = 0;
+  final _storageBusy = ValueNotifier(false);
+
+  @override
+  void dispose() {
+    _storageBusy.dispose();
+    super.dispose();
+  }
 
   void _select(int index) {
     if (index == _index) return;
@@ -49,8 +56,8 @@ class _HomeShellState extends State<HomeShell> {
                 openImport: () => _select(3),
               ),
               PlaylistsPage(debounce: widget.debounce, active: _index == 2),
-              const ImportPage(),
-              const SettingsPage(),
+              ImportPage(storageBusy: _storageBusy),
+              SettingsPage(storageBusy: _storageBusy),
             ],
           ),
         ),
