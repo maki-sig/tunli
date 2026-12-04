@@ -16,14 +16,14 @@ void main() {
 
   late InMemoryLibraryStore store;
   late LibraryController library;
-  late FakeAudioEngine engine;
+  late _CrossfadeEngine engine;
   late PlayerController player;
 
   setUp(() async {
     store = InMemoryLibraryStore(tracks: tracks);
     library = LibraryController(store);
     await library.load();
-    engine = FakeAudioEngine();
+    engine = _CrossfadeEngine();
     player = PlayerController(engine, library, random: Random(2));
   });
 
@@ -97,6 +97,104 @@ void main() {
       expect(engine.active, isTrue);
     },
   );
+
+  test(
+    'crossfade overlaps the next track and promotes without restarting it',
+    () async {
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      player.crossfadeDuration = const Duration(seconds: 5);
+      engine.positions.add(const Duration(seconds: 114));
+      await settle();
+      expect(engine.overlaps, isEmpty);
+
+      engine.positions.add(const Duration(seconds: 115));
+      await settle();
+      expect(engine.overlaps, [b.filePath]);
+      expect(player.current, a);
+      engine.positions.add(const Duration(milliseconds: 117500));
+      await settle();
+      expect(engine.gains, [.5]);
+
+      engine.complete();
+      await settle();
+      expect(player.current, b);
+      expect(player.isPlaying, isTrue);
+      expect(player.position, const Duration(seconds: 5));
+      expect(player.duration, b.duration);
+      expect(engine.sourceCalls, [a.filePath]);
+    },
+  );
+
+  test(
+    'crossfade off keeps natural advancement and failed overlap falls back',
+    () async {
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      engine.positions.add(const Duration(seconds: 118));
+      await settle();
+      expect(engine.overlaps, isEmpty);
+      engine.complete();
+      await settle();
+      expect(engine.sourceCalls, [a.filePath, b.filePath]);
+
+      player.crossfadeDuration = const Duration(seconds: 7);
+      engine.rejectOverlap = true;
+      engine.positions.add(const Duration(seconds: 74));
+      await settle();
+      engine.positions.add(const Duration(seconds: 77));
+      await settle();
+      expect(engine.overlaps, [c.filePath]);
+      expect(player.current, b);
+      engine.complete();
+      await settle();
+      expect(player.current, c);
+      expect(engine.sourceCalls.last, c.filePath);
+    },
+  );
+
+  test('crossfade pauses, cancels for scrubs and manual skip, and respects loop modes', () async {
+    player.crossfadeDuration = const Duration(seconds: 20);
+    expect(player.crossfadeDuration, const Duration(seconds: 12));
+    await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+    await player.setRepeat(RepeatMode.one);
+    engine.positions.add(const Duration(seconds: 112));
+    await settle();
+    expect(engine.overlaps, isEmpty);
+    await player.setRepeat(RepeatMode.off);
+    await player.seek(const Duration(seconds: 5));
+    expect(player.setLoopA(), isTrue);
+    await player.seek(const Duration(seconds: 20));
+    expect(player.setLoopB(), isTrue);
+    engine.positions.add(const Duration(seconds: 111));
+    await settle();
+    expect(engine.overlaps, isEmpty);
+    player.clearAbLoop();
+
+    engine.positions.add(const Duration(seconds: 110));
+    await settle();
+    expect(engine.overlaps, [b.filePath]);
+    await player.pause();
+    engine.positions.add(const Duration(seconds: 114));
+    await settle();
+    expect(engine.gains, isEmpty);
+    await player.play();
+    engine.positions.add(const Duration(seconds: 115));
+    await settle();
+    expect(engine.gains, [.5]);
+
+    await player.seek(const Duration(seconds: 10));
+    expect(engine.cancellations, 1);
+    engine.positions.add(const Duration(seconds: 115));
+    await settle();
+    await player.next();
+    expect(player.current, b);
+    expect(engine.cancellations, 2);
+    expect(engine.sourceCalls, [a.filePath, b.filePath]);
+
+    await player.next();
+    engine.positions.add(const Duration(seconds: 59));
+    await settle();
+    expect(engine.overlaps, [b.filePath, b.filePath]);
+  });
 
   test(
     'relative skips serialize, clamp, and save the final position',
@@ -394,4 +492,42 @@ void main() {
     expect(player.takeError(), "Couldn't play this file");
     expect(library.tracks, tracks);
   });
+}
+
+class _CrossfadeEngine extends FakeAudioEngine {
+  final overlaps = <String>[];
+  final gains = <double>[];
+  bool rejectOverlap = false;
+  bool _overlapping = false;
+  int cancellations = 0;
+
+  @override
+  Future<bool> startCrossfade(String filePath, double rate) async {
+    overlaps.add(filePath);
+    return _overlapping = !rejectOverlap;
+  }
+
+  @override
+  Future<void> setCrossfadeProgress(double progress) async =>
+      gains.add(progress);
+
+  @override
+  Future<({Duration position, Duration? duration})?> finishCrossfade() async {
+    if (!_overlapping) return null;
+    _overlapping = false;
+    active = true;
+    return (position: const Duration(seconds: 5), duration: null);
+  }
+
+  @override
+  Future<void> cancelCrossfade() async {
+    if (_overlapping) cancellations++;
+    _overlapping = false;
+  }
+
+  @override
+  Future<void> clearSource() async {
+    await cancelCrossfade();
+    await super.clearSource();
+  }
 }

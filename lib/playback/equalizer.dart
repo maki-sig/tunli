@@ -25,9 +25,18 @@ abstract interface class EqualizerControl {
 }
 
 class AndroidEqualizer implements EqualizerControl {
-  const AndroidEqualizer(this.playerId);
+  const AndroidEqualizer(String playerId)
+    : _playerId = playerId,
+      _activePlayerId = null;
 
-  final String playerId;
+  const AndroidEqualizer.follow(String Function() activePlayerId)
+    : _playerId = null,
+      _activePlayerId = activePlayerId;
+
+  final String? _playerId;
+  final String Function()? _activePlayerId;
+
+  String get playerId => _activePlayerId?.call() ?? _playerId!;
   static const _channel = MethodChannel('xyz.luan/audioplayers');
 
   @override

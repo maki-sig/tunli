@@ -53,7 +53,15 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     widget.library.addListener(_showMessages);
     widget.playlists.addListener(_showMessages);
     widget.player.addListener(_showMessages);
+    widget.settings.addListener(_applyPlaybackSettings);
+    _applyPlaybackSettings();
     _showMessages();
+  }
+
+  void _applyPlaybackSettings() {
+    widget.player.crossfadeDuration = Duration(
+      seconds: widget.settings.crossfadeSeconds,
+    );
   }
 
   void _showMessages() {
@@ -85,6 +93,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     widget.player.removeListener(_showMessages);
+    widget.settings.removeListener(_applyPlaybackSettings);
     widget.library.removeListener(_showMessages);
     widget.playlists.removeListener(_showMessages);
     widget.player.dispose();

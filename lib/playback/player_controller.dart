@@ -63,6 +63,10 @@ class PlayerController extends ChangeNotifier {
   Future<void> _writes = Future.value();
   final Stopwatch _lastWrite = Stopwatch()..start();
   Duration? _loopStart, _loopEnd;
+  Duration _crossfadeDuration = Duration.zero;
+  ({Track entry, Duration start})? _crossfade;
+  Track? _failedCrossfadeEntry;
+  bool _crossfadeWorkQueued = false;
   bool _loopRewindQueued = false;
 
   static const minimumLoopGap = Duration(milliseconds: 500);
@@ -79,6 +83,16 @@ class PlayerController extends ChangeNotifier {
 
   /// Stable identity for this queue row, even when a track appears twice.
   Object queueEntryIdentity(int index) => _queue[index];
+
+  Duration get crossfadeDuration => _crossfadeDuration;
+  set crossfadeDuration(Duration value) {
+    _crossfadeDuration = Duration(
+      microseconds: value.inMicroseconds.clamp(
+        0,
+        const Duration(seconds: 12).inMicroseconds,
+      ),
+    );
+  }
 
   int get currentIndex => _index;
   Duration get position => _position.value;
@@ -254,6 +268,7 @@ class PlayerController extends ChangeNotifier {
     final end = _clamp(position);
     if (!canSeek || start == null || end - start < minimumLoopGap) return false;
     _loopEnd = end;
+    unawaited(_run(_cancelInvalidCrossfade));
     _publish();
     return true;
   }
@@ -319,6 +334,7 @@ class PlayerController extends ChangeNotifier {
 
   Future<void> _seek(Duration value) async {
     _seekGeneration++;
+    await _cancelCrossfade();
     final target = _clamp(value);
     _seeking = true;
     try {
@@ -410,6 +426,7 @@ class PlayerController extends ChangeNotifier {
   Future<void> _setRepeat(RepeatMode mode) async {
     if (_repeat == mode) return;
     _repeat = mode;
+    await _cancelInvalidCrossfade();
     _publish();
     await flush();
   }
@@ -534,11 +551,13 @@ class PlayerController extends ChangeNotifier {
     if (track == null) return false;
     _sourceReady = false;
     _loading = true;
+    _failedCrossfadeEntry = null;
     _playing = false;
     _duration = track.duration;
     _position.value = Duration.zero;
     _publish();
     try {
+      await _cancelCrossfade();
       await engine.clearSource();
       await engine.setSource(track.filePath);
       _sourceReady = true;
@@ -564,6 +583,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _release() async {
+    _crossfade = null;
     try {
       await engine.clearSource();
     } catch (_) {
@@ -585,7 +605,127 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     _position.value = target;
+    _scheduleCrossfade();
     if (_lastWrite.elapsed >= const Duration(seconds: 10)) unawaited(flush());
+  }
+
+  Track? get _crossfadeNext {
+    if (_repeat == RepeatMode.one || isAbLoopActive) return null;
+    final index = _nextIndex();
+    return index == null || index == _index ? null : _queue[index];
+  }
+
+  bool _crossfadeIsDue(Track? next) {
+    if (next == null ||
+        identical(next, _failedCrossfadeEntry) ||
+        _crossfadeDuration == Duration.zero) {
+      return false;
+    }
+    final remaining = duration - position;
+    final nextDuration = (library.byId(next.id) ?? next).duration;
+    var window = _crossfadeDuration;
+    // Leave time for both tracks to play on their own, even for short clips.
+    if (duration ~/ 2 < window) window = duration ~/ 2;
+    if (nextDuration > Duration.zero && nextDuration ~/ 2 < window) {
+      window = nextDuration ~/ 2;
+    }
+    return remaining > Duration.zero && remaining <= window;
+  }
+
+  void _scheduleCrossfade() {
+    if (_crossfadeWorkQueued ||
+        (_crossfade == null && !_crossfadeIsDue(_crossfadeNext))) {
+      return;
+    }
+    _crossfadeWorkQueued = true;
+    final generation = _sourceGeneration;
+    final seek = _seekGeneration;
+    unawaited(
+      _run(() async {
+        try {
+          if (!_playing ||
+              !_sourceReady ||
+              generation != _sourceGeneration ||
+              seek != _seekGeneration) {
+            return;
+          }
+          await _updateCrossfade();
+        } finally {
+          _crossfadeWorkQueued = false;
+        }
+      }),
+    );
+  }
+
+  Future<void> _updateCrossfade() async {
+    final next = _crossfadeNext;
+    final transition = _crossfade;
+    if (transition != null) {
+      if (!identical(transition.entry, next)) {
+        await _cancelCrossfade();
+        return;
+      }
+      final span = (duration - transition.start).inMicroseconds;
+      final elapsed = (position - transition.start).inMicroseconds;
+      if (span <= 0) return;
+      try {
+        await engine.setCrossfadeProgress((elapsed / span).clamp(0.0, 1.0));
+      } catch (_) {
+        _failedCrossfadeEntry = transition.entry;
+        await _cancelCrossfade();
+      }
+    } else if (_crossfadeIsDue(next)) {
+      final entry = next!;
+      final track = library.byId(entry.id) ?? entry;
+      if (await engine.startCrossfade(track.filePath, speed)) {
+        _crossfade = (entry: entry, start: position);
+      } else {
+        _failedCrossfadeEntry = entry;
+      }
+    }
+  }
+
+  Future<void> _cancelInvalidCrossfade() async {
+    if (_crossfade case final transition?
+        when !identical(transition.entry, _crossfadeNext)) {
+      await _cancelCrossfade();
+    }
+  }
+
+  Future<void> _cancelCrossfade() async {
+    if (_crossfade == null) return;
+    _crossfade = null;
+    await engine.cancelCrossfade();
+  }
+
+  Future<bool> _promoteCrossfade() async {
+    final transition = _crossfade;
+    if (transition == null) return false;
+    if (!identical(transition.entry, _crossfadeNext)) {
+      await _cancelCrossfade();
+      return false;
+    }
+    final result = await engine.finishCrossfade();
+    _crossfade = null;
+    if (result == null) return false;
+
+    _sourceGeneration++;
+    _index = _queue.indexOf(transition.entry);
+    _failedCrossfadeEntry = null;
+    _clearLoopPoints();
+    final track = current!;
+    final measured = result.duration;
+    _duration = measured != null && measured > Duration.zero
+        ? measured
+        : track.duration;
+    if (track.duration == Duration.zero && _duration > Duration.zero) {
+      unawaited(library.updateDuration(track.id, _duration));
+    }
+    _position.value = _clamp(result.position);
+    _playing = true;
+    _maySkip = true;
+    _publish();
+    return true;
   }
 
   void _queueLoopRewind() {
@@ -669,7 +809,7 @@ class PlayerController extends ChangeNotifier {
           await engine.play();
           _playing = true;
           _publish();
-        } else {
+        } else if (!await _promoteCrossfade()) {
           await _advance(allowSkip: true);
         }
         await flush();

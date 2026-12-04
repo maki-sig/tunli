@@ -217,12 +217,16 @@ class _MemorySettingsStore implements SettingsStore {
   bool rejectSave = false;
 
   @override
-  Future<ThemeMode> load() async => mode;
+  Future<AppSettings> load() async =>
+      AppSettings(themeMode: mode, crossfadeSeconds: crossfadeSeconds);
+
+  int crossfadeSeconds = 0;
 
   @override
-  Future<void> save(ThemeMode value) async {
+  Future<void> save(AppSettings value) async {
     if (rejectSave) throw StateError('Simulated save failure');
-    mode = value;
+    mode = value.themeMode;
+    crossfadeSeconds = value.crossfadeSeconds;
   }
 }
 
@@ -5420,6 +5424,48 @@ void main() {
     expect(decoration(0).color, palette.playing);
   });
 
+  testWidgets('crossfade slider previews while dragging and saves on release', (
+    tester,
+  ) async {
+    final store = _MemorySettingsStore();
+    final app = await _pumpApp(tester, [], settingsStore: store);
+    await _nav(tester, 'Settings');
+    expect(find.text('Playback'), findsNothing);
+    expect(find.text('Off'), findsOneWidget);
+    expect(find.text('Crossfade duration'), findsOneWidget);
+    final slider = find.byKey(const ValueKey('settings-crossfade'));
+    await tester.ensureVisible(slider);
+    expect(
+      find.ancestor(of: slider, matching: find.byType(Card)),
+      findsOneWidget,
+    );
+    final control = tester.widget<Slider>(slider);
+    expect(control.min, 0);
+    expect(control.max, 12);
+    expect(control.divisions, 12);
+    expect(control.value, 0);
+    final track = tester.getRect(slider);
+    final gesture = await tester.startGesture(
+      Offset(track.left + 20, track.center.dy),
+    );
+    await gesture.moveTo(
+      Offset(track.left + track.width * .43, track.center.dy),
+    );
+    await tester.pump();
+    final preview = tester.widget<Slider>(slider).value.toInt();
+    expect(preview, 5);
+    expect(find.text('5s'), findsOneWidget);
+    expect(store.crossfadeSeconds, 0);
+    expect(app.player.crossfadeDuration, Duration.zero);
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(store.crossfadeSeconds, 5);
+    expect(app.player.crossfadeDuration, const Duration(seconds: 5));
+    await tester.tapAt(Offset(track.right - 2, track.center.dy));
+    await tester.pumpAndSettle();
+    expect(store.crossfadeSeconds, 12);
+  });
+
   testWidgets('appearance follows the OS and remembers explicit choices', (
     tester,
   ) async {
@@ -5574,7 +5620,7 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(background(), AppPalette.dark.background);
-    expect(find.text('Theme preference could not be saved.'), findsOneWidget);
+    expect(find.text('Settings could not be saved.'), findsOneWidget);
 
     final darkApp = tester.widget<MaterialApp>(material);
     store.rejectSave = false;

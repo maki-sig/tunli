@@ -39,6 +39,7 @@ Future<void> main() async {
     library,
     audioSession: session,
   );
+  player.crossfadeDuration = Duration(seconds: settings.crossfadeSeconds);
   await player.restore();
   if (session != null) {
     // Publish the restored queue and position before accepting remote commands.

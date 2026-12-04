@@ -3,6 +3,8 @@ import 'package:material_ui/material_ui.dart';
 import '../core/app_scope.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
+import '../data/settings_store.dart';
+import '../state/settings_controller.dart';
 import '../state/library_controller.dart';
 
 class SettingsPage extends StatefulWidget {
@@ -17,6 +19,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   Object? _storageSnapshot;
   Future<int>? _storage;
+  int? _crossfadePreview;
 
   @override
   Widget build(BuildContext context) {
@@ -71,6 +74,8 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
               ),
             ),
+            const SizedBox(height: AppSpacing.xl),
+            _playbackSection(context, settings),
             if (settings.saveFailed) ...[
               const SizedBox(height: AppSpacing.s),
               Wrap(
@@ -80,12 +85,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   Semantics(
                     liveRegion: true,
                     child: Text(
-                      'Theme preference could not be saved.',
+                      'Settings could not be saved.',
                       style: context.metaText.copyWith(color: palette.error),
                     ),
                   ),
                   TextButton(
-                    onPressed: () => settings.setThemeMode(settings.themeMode),
+                    onPressed: settings.retrySave,
                     child: const Text('Try again'),
                   ),
                 ],
@@ -96,6 +101,73 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         );
       },
+    );
+  }
+
+  Widget _playbackSection(BuildContext context, SettingsController settings) {
+    final seconds = _crossfadePreview ?? settings.crossfadeSeconds;
+    final max = AppSettings.maxCrossfadeSeconds;
+    String label(int value) => value == 0 ? 'Off' : '${value}s';
+
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Column(
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(
+                      'Crossfade duration',
+                      style: context.sectionText,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.s),
+                Text(
+                  label(seconds),
+                  style: context.metaText.copyWith(
+                    fontFeatures: tabularFigures,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.s),
+            SizedBox(
+              width: double.infinity,
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.l,
+                    vertical: AppSpacing.s,
+                  ),
+                  child: Semantics(
+                    label: 'Crossfade duration',
+                    child: Slider(
+                      key: const ValueKey('settings-crossfade'),
+                      value: seconds.toDouble(),
+                      max: max.toDouble(),
+                      divisions: max,
+                      semanticFormatterCallback: (value) =>
+                          label(value.round()),
+                      onChanged: (value) =>
+                          setState(() => _crossfadePreview = value.round()),
+                      onChangeEnd: (value) {
+                        setState(() => _crossfadePreview = null);
+                        settings.setCrossfadeSeconds(value.round());
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

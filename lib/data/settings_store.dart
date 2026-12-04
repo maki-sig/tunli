@@ -6,9 +6,20 @@ import 'package:path/path.dart' as p;
 
 import 'atomic_json.dart';
 
+class AppSettings {
+  const AppSettings({
+    this.themeMode = ThemeMode.system,
+    this.crossfadeSeconds = 0,
+  });
+
+  static const maxCrossfadeSeconds = 12;
+  final ThemeMode themeMode;
+  final int crossfadeSeconds;
+}
+
 abstract class SettingsStore {
-  Future<ThemeMode> load();
-  Future<void> save(ThemeMode mode);
+  Future<AppSettings> load();
+  Future<void> save(AppSettings settings);
 }
 
 class FileSettingsStore implements SettingsStore {
@@ -18,24 +29,34 @@ class FileSettingsStore implements SettingsStore {
   final File _file;
 
   @override
-  Future<ThemeMode> load() async {
+  Future<AppSettings> load() async {
     try {
       final file = await _file.exists() ? _file : File('${_file.path}.bak');
-      if (!await file.exists()) return ThemeMode.system;
+      if (!await file.exists()) return const AppSettings();
       final value = jsonDecode(await file.readAsString());
-      return switch (value) {
+      final themeMode = switch (value) {
         {'themeMode': 'light'} => ThemeMode.light,
         {'themeMode': 'dark'} => ThemeMode.dark,
         _ => ThemeMode.system,
       };
+      final crossfade = switch (value) {
+        {'crossfadeSeconds': final int seconds} => seconds.clamp(
+          0,
+          AppSettings.maxCrossfadeSeconds,
+        ),
+        _ => 0,
+      };
+      return AppSettings(themeMode: themeMode, crossfadeSeconds: crossfade);
     } on FileSystemException {
-      return ThemeMode.system;
+      return const AppSettings();
     } on FormatException {
-      return ThemeMode.system;
+      return const AppSettings();
     }
   }
 
   @override
-  Future<void> save(ThemeMode mode) =>
-      writeJsonAtomically(_file, {'themeMode': mode.name});
+  Future<void> save(AppSettings settings) => writeJsonAtomically(_file, {
+    'themeMode': settings.themeMode.name,
+    'crossfadeSeconds': settings.crossfadeSeconds,
+  });
 }
