@@ -6,6 +6,7 @@ import 'core/app_scope.dart';
 import 'core/constants.dart';
 import 'core/theme.dart';
 import 'data/import_service.dart';
+import 'data/lrclib_client.dart';
 import 'playback/player_controller.dart';
 import 'screens/home_shell.dart';
 import 'state/library_controller.dart';
@@ -21,6 +22,7 @@ class TunliApp extends StatefulWidget {
     required this.player,
     required this.settings,
     this.importer,
+    this.lrclibClient,
     this.debounce = searchDebounce,
   });
 
@@ -29,6 +31,7 @@ class TunliApp extends StatefulWidget {
   final PlayerController player;
   final SettingsController settings;
   final ImportService? importer;
+  final LrclibClient? lrclibClient;
   final Duration debounce;
 
   @override
@@ -39,6 +42,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   final _playerLyrics = PlayerLyricsSession();
   late final _importer = widget.importer ?? ImportService(widget.library);
+  LrclibClient? _ownedLrclibClient;
   late final _lightTheme = buildLightTheme();
   late final _darkTheme = buildDarkTheme();
 
@@ -87,6 +91,7 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     widget.playlists.dispose();
     widget.library.dispose();
     widget.settings.dispose();
+    _ownedLrclibClient?.close();
     super.dispose();
   }
 
@@ -96,6 +101,8 @@ class _TunliAppState extends State<TunliApp> with WidgetsBindingObserver {
     playlists: widget.playlists,
     player: widget.player,
     importer: _importer,
+    lrclibClient:
+        widget.lrclibClient ?? (_ownedLrclibClient ??= LrclibClient()),
     playerLyrics: _playerLyrics,
     settings: widget.settings,
     child: ValueListenableBuilder<ThemeMode>(

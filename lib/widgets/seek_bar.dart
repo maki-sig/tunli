@@ -19,6 +19,8 @@ class SeekBar extends StatefulWidget {
     this.hitHeight = controlHeight,
     this.color,
     this.trackColor,
+    this.loopRange,
+    this.loopDescription,
   });
 
   final double progress, keyboardStep, trackHeight, hitHeight;
@@ -26,6 +28,8 @@ class SeekBar extends StatefulWidget {
   final ValueChanged<double>? onSeekStart, onSeekUpdate, onSeekEnd;
   final VoidCallback? onSeekCancel;
   final String semanticsLabel;
+  final ({double start, double end})? loopRange;
+  final String? loopDescription;
 
   @override
   State<SeekBar> createState() => _SeekBarState();
@@ -67,6 +71,7 @@ class _SeekBarState extends State<SeekBar> {
     slider: true,
     enabled: _interactive,
     label: widget.semanticsLabel,
+    hint: widget.loopDescription,
     value: _percent(_progress),
     increasedValue: _interactive ? _percent(_progress + .05) : null,
     decreasedValue: _interactive ? _percent(_progress - .05) : null,
@@ -82,21 +87,43 @@ class _SeekBarState extends State<SeekBar> {
         final width = constraints.maxWidth;
         double valueAt(Offset position) =>
             width > 0 ? _safe(position.dx / width) : 0;
-        final bar = SizedBox(
-          height: widget.hitHeight,
-          child: Center(
-            child: SizedBox(
-              height: widget.trackHeight,
-              width: double.infinity,
-              child: CustomPaint(
-                painter: _SeekBarPainter(
-                  progress: _progress,
-                  color: widget.color ?? palette.primary,
-                  trackColor: trackColor,
-                ),
+        final color = widget.color ?? palette.primary;
+        final track = Center(
+          child: SizedBox(
+            height: widget.trackHeight,
+            width: double.infinity,
+            child: CustomPaint(
+              painter: _SeekBarPainter(
+                progress: _progress,
+                color: color,
+                trackColor: trackColor,
               ),
             ),
           ),
+        );
+        final range = widget.loopRange;
+        final bar = SizedBox(
+          height: widget.hitHeight,
+          child: range == null
+              ? track
+              : Stack(
+                  children: [
+                    track,
+                    Positioned.fill(
+                      child: IgnorePointer(
+                        child: CustomPaint(
+                          key: const ValueKey('seek-bar-loop-range'),
+                          painter: _LoopRangePainter(
+                            start: _safe(range.start),
+                            end: _safe(range.end),
+                            trackHeight: widget.trackHeight,
+                            color: color,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
         );
         if (!_interactive) return bar;
         return Focus(
@@ -185,4 +212,39 @@ class _SeekBarPainter extends CustomPainter {
       old.progress != progress ||
       old.color != color ||
       old.trackColor != trackColor;
+}
+
+class _LoopRangePainter extends CustomPainter {
+  const _LoopRangePainter({
+    required this.start,
+    required this.end,
+    required this.trackHeight,
+    required this.color,
+  });
+
+  final double start, end, trackHeight;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 2 || start >= end) return;
+    final left = (size.width * start).clamp(1.0, size.width - 1);
+    final right = (size.width * end).clamp(1.0, size.width - 1);
+    final top = (size.height - trackHeight) / 2 - 4;
+    final bottom = (size.height + trackHeight) / 2 + 3;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(Offset(left, top), Offset(right, top), paint);
+    canvas.drawLine(Offset(left, top), Offset(left, bottom), paint);
+    canvas.drawLine(Offset(right, top), Offset(right, bottom), paint);
+  }
+
+  @override
+  bool shouldRepaint(_LoopRangePainter old) =>
+      old.start != start ||
+      old.end != end ||
+      old.trackHeight != trackHeight ||
+      old.color != color;
 }

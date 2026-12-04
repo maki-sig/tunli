@@ -165,6 +165,7 @@ class _TracksPageState extends State<TracksPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
+            style: context.palette.destructiveTextButtonStyle,
             child: const Text('Remove'),
           ),
         ],

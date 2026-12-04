@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_scope.dart';
 import '../core/artwork_picker.dart';
 import '../core/theme.dart';
 import '../models/track.dart';
@@ -16,7 +17,6 @@ typedef TrackDetailsEdit = ({
   Uint8List? newArtBytes,
   String? newArtExtension,
   bool removeArt,
-  String? removeLyricsPath,
 });
 
 class TrackDetailsDraft {
@@ -28,14 +28,33 @@ class TrackDetailsDraft {
     this.year,
     this.trackNumber,
     this.artPath,
-    this.lyricsPath,
     this.artBytes,
   });
 
   final String title, artist, album, genre;
   final int? year, trackNumber;
-  final String? artPath, lyricsPath;
+  final String? artPath;
   final Uint8List? artBytes;
+}
+
+Future<void> openLibraryTrackEditor(BuildContext context, Track track) {
+  final library = AppScope.of(context).library;
+  return openEditTrackDetails(
+    context,
+    track,
+    onSave: (edit) => library.updateTrackDetails(
+      track.id,
+      title: edit.title,
+      artist: edit.artist,
+      album: edit.album,
+      genre: edit.genre,
+      year: edit.year,
+      trackNumber: edit.trackNumber,
+      newArtBytes: edit.newArtBytes,
+      newArtExtension: edit.newArtExtension,
+      removeArt: edit.removeArt,
+    ),
+  );
 }
 
 Future<void> openEditTrackDetails(
@@ -52,7 +71,6 @@ Future<void> openEditTrackDetails(
     year: track.year,
     trackNumber: track.trackNumber,
     artPath: track.artPath,
-    lyricsPath: track.lyricsPath,
   ),
   onSave: onSave,
 );
@@ -113,7 +131,6 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
   bool _saveFailed = false;
   bool _picking = false;
   bool _removeArt = false;
-  bool _removeLyrics = false;
   String? _coverError;
   ({Uint8List bytes, String extension})? _cover;
 
@@ -165,7 +182,6 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
       newArtBytes: _cover?.bytes,
       newArtExtension: _cover?.extension,
       removeArt: _removeArt,
-      removeLyricsPath: _removeLyrics ? widget.initial.lyricsPath : null,
     );
     FocusScope.of(context).unfocus();
     setState(() {
@@ -360,35 +376,6 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
           year,
           const SizedBox(height: _fieldGap),
           trackNumber,
-        ],
-        if (widget.initial.lyricsPath != null) ...[
-          const SizedBox(height: _fieldGap),
-          _labeledRow(
-            'Lyrics',
-            labelWidth,
-            Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: _removeLyrics
-                  ? Padding(
-                      padding: const EdgeInsets.only(top: AppSpacing.m),
-                      child: Semantics(
-                        liveRegion: true,
-                        child: const Text(
-                          'Lyrics will be removed when you save.',
-                          style: bodyText,
-                        ),
-                      ),
-                    )
-                  : OutlinedButton(
-                      key: const ValueKey('edit-remove-lyrics'),
-                      style: _buttonStyle,
-                      onPressed: _busy
-                          ? null
-                          : () => setState(() => _removeLyrics = true),
-                      child: const Text('Remove lyrics'),
-                    ),
-            ),
-          ),
         ],
       ],
     );

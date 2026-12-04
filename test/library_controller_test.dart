@@ -47,57 +47,55 @@ class _CoverStore extends FileLibraryStore {
 }
 
 void main() {
-  test(
-    'track edits commit lyrics removal with metadata and preserve shared files',
-    () async {
-      final track = testTrack('edited');
-      final other = testTrack('shared');
-      final store = _RecordingStore([]);
-      final lyrics = await store.writeLyrics(
-        Uint8List.fromList(utf8.encode('Attached')),
-        'shared',
-        'txt',
-      );
-      await store.save([
-        track.copyWith(lyricsPath: lyrics),
-        other.copyWith(lyricsPath: lyrics),
-      ]);
-      final library = LibraryController(store);
-      addTearDown(library.dispose);
-      await library.load();
+  test('track edits preserve attached lyrics and explicit removal preserves shared files', () async {
+    final track = testTrack('edited');
+    final other = testTrack('shared');
+    final store = _RecordingStore([]);
+    final lyrics = await store.writeLyrics(
+      Uint8List.fromList(utf8.encode('Attached')),
+      'shared',
+      'txt',
+    );
+    await store.save([
+      track.copyWith(lyricsPath: lyrics),
+      other.copyWith(lyricsPath: lyrics),
+    ]);
+    final library = LibraryController(store);
+    addTearDown(library.dispose);
+    await library.load();
 
-      Future<void> edit() => library.updateTrackDetails(
-        track.id,
-        title: 'New title',
-        artist: track.artist,
-        album: track.album,
-        genre: track.genre,
-        removeLyricsPath: lyrics,
-      );
-      store.failSave = true;
-      await expectLater(edit(), throwsA(isA<FileSystemException>()));
-      expect(library.byId(track.id)?.title, track.title);
-      expect(await library.lyricsText(track.id), 'Attached');
-      expect((await store.load()).first.lyricsPath, lyrics);
+    Future<void> edit() => library.updateTrackDetails(
+      track.id,
+      title: 'New title',
+      artist: track.artist,
+      album: track.album,
+      genre: track.genre,
+    );
+    store.failSave = true;
+    await expectLater(edit(), throwsA(isA<FileSystemException>()));
+    expect(library.byId(track.id)?.title, track.title);
+    expect(await library.lyricsText(track.id), 'Attached');
+    expect((await store.load()).first.lyricsPath, lyrics);
 
-      store.failSave = false;
-      final savesBefore = store.saves;
-      await edit();
-      final saved = (await store.load()).first;
-      expect(store.saves, savesBefore + 1);
-      expect(saved.title, 'New title');
-      expect(saved.lyricsPath, isNull);
-      expect(await library.lyricsText(other.id), 'Attached');
+    store.failSave = false;
+    final savesBefore = store.saves;
+    await edit();
+    final saved = (await store.load()).first;
+    expect(store.saves, savesBefore + 1);
+    expect(saved.title, 'New title');
+    expect(saved.lyricsPath, lyrics);
+    await library.removeLyrics(track.id);
+    expect(library.byId(track.id)!.lyricsPath, isNull);
+    expect(await library.lyricsText(other.id), 'Attached');
 
-      await library.setLyrics(
-        track.id,
-        bytes: Uint8List.fromList(utf8.encode('Replacement')),
-        extension: 'txt',
-      );
-      await edit();
-      expect(await library.lyricsText(track.id), 'Replacement');
-    },
-  );
+    await library.setLyrics(
+      track.id,
+      bytes: Uint8List.fromList(utf8.encode('Replacement')),
+      extension: 'txt',
+    );
+    await edit();
+    expect(await library.lyricsText(track.id), 'Replacement');
+  });
 
   test(
     'removeMany persists once and deletes only the selected managed files',

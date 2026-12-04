@@ -474,6 +474,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
+            style: context.palette.destructiveTextButtonStyle,
             child: const Text('Delete'),
           ),
         ],

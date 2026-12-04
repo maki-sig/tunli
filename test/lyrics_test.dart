@@ -42,6 +42,26 @@ void main() {
     expect(session.forTrack(edited).showLyrics, isFalse);
   });
 
+  test('rewrites only LRC offset tags and preserves BOM and line endings', () {
+    const source =
+        '\uFEFF[ti:Demo]\r\n[offset:+250]\r\n'
+        '[00:01][00:03] First\r\n [OFFSET:-500] \r\n[00:06.20] Last\r\n';
+    const rest = '[ti:Demo]\r\n[00:01][00:03] First\r\n[00:06.20] Last\r\n';
+    expect(readLrcOffset(source), -500);
+    expect(applyLrcOffset(source, 500), '\uFEFF[offset:500]\r\n$rest');
+    expect(applyLrcOffset(source, -1500), '\uFEFF[offset:-1500]\r\n$rest');
+    expect(applyLrcOffset(source, 0), '\uFEFF$rest');
+    expect(applyLrcOffset('[00:01] A', 500), '[offset:500]\n[00:01] A');
+    expect(
+      parseLyrics(applyLrcOffset(source, 500)).lines.first.time,
+      const Duration(milliseconds: 500),
+    );
+    expect(
+      parseLyrics(applyLrcOffset(source, -500)).lines.first.time,
+      const Duration(milliseconds: 1500),
+    );
+  });
+
   test('normalizes LRC, applies offsets and sorts multiple tags stably', () {
     final lyrics = parseLyrics(
       '\uFEFF[ti:Title]\r\n[ar:Artist]\r\n'

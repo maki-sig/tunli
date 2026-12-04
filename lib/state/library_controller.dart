@@ -135,7 +135,6 @@ class LibraryController extends ChangeNotifier {
     Uint8List? newArtBytes,
     String? newArtExtension,
     bool removeArt = false,
-    String? removeLyricsPath,
   }) => _serialize(() async {
     final track = _byId[id];
     if (track == null) return;
@@ -150,8 +149,6 @@ class LibraryController extends ChangeNotifier {
       trackNumber: trackNumber,
       clearTrackNumber: trackNumber == null,
       clearArtPath: removeArt,
-      clearLyricsPath:
-          removeLyricsPath != null && removeLyricsPath == track.lyricsPath,
       labelsFromFilename: false,
     );
     if (newArtBytes == null && _sameDetails(track, updated)) return;
@@ -185,10 +182,6 @@ class LibraryController extends ChangeNotifier {
     if (oldArt != null && oldArt != updated.artPath) {
       await _deleteUnusedCover(oldArt);
     }
-    final oldLyrics = track.lyricsPath;
-    if (oldLyrics != null && oldLyrics != updated.lyricsPath) {
-      await _deleteUnusedLyrics(oldLyrics);
-    }
   });
 
   Future<void> _deleteUnusedCover(String path) async {
@@ -208,7 +201,6 @@ class LibraryController extends ChangeNotifier {
       a.year == b.year &&
       a.trackNumber == b.trackNumber &&
       a.artPath == b.artPath &&
-      a.lyricsPath == b.lyricsPath &&
       a.labelsFromFilename == b.labelsFromFilename;
 
   Future<void> _edit(String id, Track Function(Track) change) =>

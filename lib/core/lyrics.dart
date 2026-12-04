@@ -35,18 +35,43 @@ final _metadata = RegExp(
 );
 final _timingTag = RegExp(r'\[\d+:[^\]\n]*\]');
 
-Lyrics parseLyrics(String source) {
-  final normalized = source.startsWith('\uFEFF') ? source.substring(1) : source;
-  final rows = normalized
-      .replaceAll('\r\n', '\n')
-      .replaceAll('\r', '\n')
-      .split('\n');
-  // LRC offsets move positive values earlier relative to playback.
+String _withoutBom(String source) =>
+    source.startsWith('\uFEFF') ? source.substring(1) : source;
+
+final _lineEnding = RegExp(r'\r\n|\r|\n');
+
+List<String> _lrcRows(String source) => _withoutBom(source).split(_lineEnding);
+
+int _readOffset(Iterable<String> rows) {
   var offset = 0;
   for (final row in rows) {
     final match = _offset.firstMatch(row.trim());
     if (match != null) offset = int.tryParse(match[1]!) ?? 0;
   }
+  return offset;
+}
+
+int readLrcOffset(String source) => _readOffset(_lrcRows(source));
+
+String applyLrcOffset(String source, int offsetMs) {
+  final content = _withoutBom(source);
+  final bom = source.startsWith('\uFEFF') ? '\uFEFF' : '';
+  final lineEnding = _lineEnding.firstMatch(content)?.group(0) ?? '\n';
+  final offsetTag = RegExp(r'^\[offset:[^\]\r\n]*\]$', caseSensitive: false);
+  final rows = RegExp(r'[^\r\n]*(?:\r\n|\r|\n|$)').allMatches(content);
+  final result = StringBuffer(bom);
+  if (offsetMs != 0) result.write('[offset:$offsetMs]$lineEnding');
+  for (final match in rows) {
+    final row = match.group(0)!;
+    if (!offsetTag.hasMatch(row.trim())) result.write(row);
+  }
+  return result.toString();
+}
+
+Lyrics parseLyrics(String source) {
+  final rows = _lrcRows(source);
+  // LRC offsets move positive values earlier relative to playback.
+  final offset = _readOffset(rows);
 
   final timed = <({LyricLine line, int order})>[];
   final plain = <LyricLine>[];

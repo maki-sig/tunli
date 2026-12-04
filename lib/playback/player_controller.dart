@@ -56,11 +56,16 @@ class PlayerController extends ChangeNotifier {
   bool _maySkip = false, _seeking = false;
   bool _resumeAfterInterruption = false;
   int _sourceGeneration = 0;
+  int _seekGeneration = 0;
   List<Track> _lastQueue = const [];
   String? _error;
   Future<void> _commands = Future.value();
   Future<void> _writes = Future.value();
   final Stopwatch _lastWrite = Stopwatch()..start();
+  Duration? _loopStart, _loopEnd;
+  bool _loopRewindQueued = false;
+
+  static const minimumLoopGap = Duration(milliseconds: 500);
 
   Track? get _entry =>
       _index >= 0 && _index < _queue.length ? _queue[_index] : null;
@@ -88,6 +93,11 @@ class PlayerController extends ChangeNotifier {
   bool get isSourceReady => _sourceReady;
   bool get canSeek =>
       !_loading && _sourceReady && current != null && duration > Duration.zero;
+  bool get hasLoopA => _loopStart != null;
+  bool get hasLoopB => _loopEnd != null;
+  bool get isAbLoopActive => hasLoopA && hasLoopB;
+  (Duration?, Duration?) get abLoop => (_loopStart, _loopEnd);
+
   double get progress => duration > Duration.zero
       ? (position.inMicroseconds / duration.inMicroseconds).clamp(0.0, 1.0)
       : 0;
@@ -177,6 +187,9 @@ class PlayerController extends ChangeNotifier {
       await _load(_index, at: position);
     } else {
       _maySkip = true;
+      if (_loopEnd case final end? when position >= end) {
+        await _seek(_loopStart!);
+      }
       await engine.play();
       _playing = true;
       _publish();
@@ -194,6 +207,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> stop() => _run(() async {
+    _clearLoopPoints();
     _resumeAfterInterruption = false;
     _sourceGeneration++;
     _playing = false;
@@ -223,6 +237,38 @@ class PlayerController extends ChangeNotifier {
         }
       });
 
+  bool setLoopA() {
+    if (!canSeek) return false;
+    final start = _clamp(position);
+    if (duration - start < minimumLoopGap) return false;
+    _loopStart = start;
+    if (_loopEnd case final end? when end - start < minimumLoopGap) {
+      _loopEnd = null;
+    }
+    _publish();
+    return true;
+  }
+
+  bool setLoopB() {
+    final start = _loopStart;
+    final end = _clamp(position);
+    if (!canSeek || start == null || end - start < minimumLoopGap) return false;
+    _loopEnd = end;
+    _publish();
+    return true;
+  }
+
+  void clearAbLoop() {
+    if (!hasLoopA) return;
+    _clearLoopPoints();
+    _publish();
+  }
+
+  void _clearLoopPoints() {
+    _loopStart = null;
+    _loopEnd = null;
+  }
+
   Future<void> seek(Duration value) => _run(() async {
     if (!_sourceReady || current == null) return;
     await _seekAndSave(value);
@@ -244,7 +290,8 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _seekAndSave(Duration value) async {
-    await _seek(value);
+    final end = _loopEnd;
+    await _seek(_playing && end != null && value >= end ? _loopStart! : value);
     await flush();
   }
 
@@ -271,6 +318,7 @@ class PlayerController extends ChangeNotifier {
   }
 
   Future<void> _seek(Duration value) async {
+    _seekGeneration++;
     final target = _clamp(value);
     _seeking = true;
     try {
@@ -460,6 +508,7 @@ class PlayerController extends ChangeNotifier {
   });
 
   Future<void> _clearCurrent() async {
+    _clearLoopPoints();
     _resumeAfterInterruption = false;
     _sourceGeneration++;
     _index = -1;
@@ -479,6 +528,7 @@ class PlayerController extends ChangeNotifier {
   }) async {
     _resumeAfterInterruption = false;
     _sourceGeneration++;
+    _clearLoopPoints();
     _index = index;
     final track = current;
     if (track == null) return false;
@@ -529,8 +579,38 @@ class PlayerController extends ChangeNotifier {
 
   void _onPosition(Duration value) {
     if (_disposed || !_sourceReady || _loading || _seeking || !_playing) return;
-    _position.value = _clamp(value);
+    final target = _clamp(value);
+    if (_loopEnd case final end? when target >= end) {
+      _queueLoopRewind();
+      return;
+    }
+    _position.value = target;
     if (_lastWrite.elapsed >= const Duration(seconds: 10)) unawaited(flush());
+  }
+
+  void _queueLoopRewind() {
+    if (_loopRewindQueued) return;
+    _loopRewindQueued = true;
+    final generation = _sourceGeneration;
+    final loop = abLoop;
+    final seek = _seekGeneration;
+    unawaited(
+      _run(() async {
+        try {
+          if (generation != _sourceGeneration ||
+              seek != _seekGeneration ||
+              !_playing ||
+              !_sourceReady ||
+              !isAbLoopActive ||
+              loop != abLoop) {
+            return;
+          }
+          await _seek(_loopStart!);
+        } finally {
+          _loopRewindQueued = false;
+        }
+      }),
+    );
   }
 
   void _onDuration(Duration value) {
@@ -543,6 +623,7 @@ class PlayerController extends ChangeNotifier {
       return;
     }
     _duration = value;
+    if ((_loopEnd ?? _loopStart ?? Duration.zero) > value) _clearLoopPoints();
     if (track.duration == Duration.zero) {
       unawaited(library.updateDuration(track.id, value));
     }
@@ -578,7 +659,12 @@ class PlayerController extends ChangeNotifier {
     unawaited(
       _run(() async {
         if (generation != _sourceGeneration || !_sourceReady) return;
-        if (_repeat == RepeatMode.one) {
+        if (isAbLoopActive) {
+          await _seek(_loopStart!);
+          await engine.play();
+          _playing = true;
+          _publish();
+        } else if (_repeat == RepeatMode.one) {
           await _seek(Duration.zero);
           await engine.play();
           _playing = true;

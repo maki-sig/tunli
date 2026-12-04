@@ -119,7 +119,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
-            style: TextButton.styleFrom(foregroundColor: context.palette.error),
+            style: context.palette.destructiveTextButtonStyle,
             child: const Text('Remove all'),
           ),
         ],

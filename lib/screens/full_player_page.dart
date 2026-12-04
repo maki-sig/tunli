@@ -5,20 +5,23 @@ import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:material_ui/material_ui.dart' hide RepeatMode;
 
 import '../core/app_scope.dart';
-import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../models/player_snapshot.dart';
 import '../models/track.dart';
 import '../playback/player_controller.dart';
 import '../state/player_lyrics_session.dart';
+import '../widgets/ab_loop_sheet.dart';
+import '../widgets/add_to_playlist_dialog.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/equalizer_sheet.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/playback_speed_sheet.dart';
+import '../widgets/player_timeline.dart';
+import '../widgets/popup_action_label.dart';
 import '../widgets/queue_sheet.dart';
-import '../widgets/seek_bar.dart';
 import '../widgets/share_track.dart';
+import 'edit_track_details_page.dart';
 
 Future<void> openFullPlayer(BuildContext context) {
   final duration = MediaQuery.disableAnimationsOf(context)
@@ -365,16 +368,77 @@ class _PlayerBody extends StatefulWidget {
   State<_PlayerBody> createState() => _PlayerBodyState();
 }
 
+enum _MoreAction { addToPlaylist, edit, loop, share }
+
 class _PlayerBodyState extends State<_PlayerBody> {
-  final _preview = ValueNotifier<double?>(null);
   late bool _lyricsOpened = widget.lyrics.showLyrics;
 
   bool get _showLyrics => widget.lyrics.showLyrics;
+  Future<void> _showMore(BuildContext anchor) async {
+    final player = widget.player;
+    final track = widget.track;
+    final overlay =
+        Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
+    final button = anchor.findRenderObject()! as RenderBox;
+    final origin = button.localToGlobal(Offset.zero, ancestor: overlay);
+    final selected = await showMenu<_MoreAction>(
+      context: anchor,
+      position: RelativeRect.fromSize(origin & button.size, overlay.size),
+      popUpAnimationStyle: modalAnimation(anchor),
+      items: [
+        for (final (action, key, icon, label) in [
+          (
+            _MoreAction.addToPlaylist,
+            'full-player-add-to-playlist',
+            Icons.playlist_add_rounded,
+            'Add to playlist',
+          ),
+          (_MoreAction.edit, 'full-player-edit', Icons.edit_outlined, 'Edit'),
+          (
+            _MoreAction.loop,
+            'full-player-ab-loop',
+            Icons.loop_rounded,
+            player.isAbLoopActive ? 'A-B loop (on)' : 'A-B loop',
+          ),
+          (
+            _MoreAction.share,
+            'full-player-share',
+            Icons.share_rounded,
+            'Share',
+          ),
+        ])
+          PopupMenuItem(
+            value: action,
+            key: ValueKey(key),
+            child: PopupActionLabel(icon: icon, label: label),
+          ),
+      ],
+    );
+    if (!mounted || selected == null) return;
+    switch (selected) {
+      case _MoreAction.addToPlaylist:
+        await _addToPlaylist(track);
+      case _MoreAction.edit:
+        await openLibraryTrackEditor(context, track);
+      case _MoreAction.loop:
+        await openAbLoopSheet(context, player);
+      case _MoreAction.share:
+        await widget.onShare(context, track);
+    }
+  }
 
-  @override
-  void dispose() {
-    _preview.dispose();
-    super.dispose();
+  Future<void> _addToPlaylist(Track track) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final added = await openAddToPlaylistDialog(
+      context,
+      playlists: AppScope.of(context).playlists,
+      trackId: track.id,
+    );
+    if (added == null || added.isEmpty || !messenger.mounted) return;
+    final message = added.length == 1
+        ? 'Added to ${added.single}'
+        : 'Added to ${added.length} playlists';
+    messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override
@@ -391,9 +455,8 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final playbackGap = compact ? AppSpacing.l : AppSpacing.xl;
     final actionsGap = compact ? AppSpacing.m : AppSpacing.l;
     final queueGap = compact ? AppSpacing.l : AppSpacing.xl;
-    final speedLabel = formatPlaybackSpeed(player.speed);
     final repeat = player.repeat;
-    final library = AppScope.of(context).library;
+    final scope = AppScope.of(context);
     final coverSlot = SizedBox.square(
       dimension: size,
       child: Stack(
@@ -415,17 +478,15 @@ class _PlayerBodyState extends State<_PlayerBody> {
               child: LyricsPanel(
                 key: ObjectKey(widget.lyrics),
                 session: widget.lyrics,
+                lrclibClient: scope.lrclibClient,
                 track: track,
                 player: player,
-                library: library,
+                library: scope.library,
                 size: size,
               ),
             ),
         ],
       ),
-    );
-    Duration fromProgress(double value) => Duration(
-      microseconds: (player.duration.inMicroseconds * value).round(),
     );
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: widget.horizontalPadding),
@@ -437,63 +498,10 @@ class _PlayerBodyState extends State<_PlayerBody> {
           SizedBox(height: artworkGap),
           SizedBox(
             width: size,
-            child: Column(
-              children: [
-                ListenableBuilder(
-                  listenable: player.positionChanges,
-                  builder: (context, _) => SeekBar(
-                    key: const ValueKey('full-player-progress'),
-                    progress: player.progress,
-                    hitHeight: 32,
-                    trackHeight: 4,
-                    color: context.palette.primary,
-                    trackColor: context.palette.progressTrack,
-                    keyboardStep: player.canSeek
-                        ? const Duration(seconds: 10).inMicroseconds /
-                              player.duration.inMicroseconds
-                        : .05,
-                    onSeekStart: (value) => _preview.value = value,
-                    onSeekUpdate: (value) => _preview.value = value,
-                    onSeekCancel: () => _preview.value = null,
-                    onSeekEnd: player.canSeek
-                        ? (value) {
-                            _preview.value = null;
-                            unawaited(player.seek(fromProgress(value)));
-                          }
-                        : null,
-                  ),
-                ),
-                SizedBox(height: timeGap),
-                ListenableBuilder(
-                  listenable: Listenable.merge([
-                    player.positionChanges,
-                    _preview,
-                  ]),
-                  builder: (context, _) {
-                    final position = _preview.value == null
-                        ? player.position
-                        : fromProgress(_preview.value!);
-                    final style = context.metaText.copyWith(
-                      fontFeatures: tabularFigures,
-                    );
-                    return FittedBox(
-                      fit: BoxFit.scaleDown,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(minWidth: size),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            Text(clockTime(position), style: style),
-                            const SizedBox(width: AppSpacing.xs),
-                            Text(clockTime(player.duration), style: style),
-                          ],
-                        ),
-                      ),
-                    );
-                  },
-                ),
-              ],
+            child: PlayerTimeline(
+              player: player,
+              seekBarKey: const ValueKey('full-player-progress'),
+              timeGap: timeGap,
             ),
           ),
           SizedBox(height: titleGap),
@@ -540,12 +548,6 @@ class _PlayerBodyState extends State<_PlayerBody> {
                   }),
                 ),
                 _PlayerAction(
-                  key: const ValueKey('full-player-share'),
-                  icon: Icons.share_outlined,
-                  tooltip: 'Share track',
-                  onPressed: (context) => widget.onShare(context, track),
-                ),
-                _PlayerAction(
                   key: const ValueKey('full-player-equalizer'),
                   icon: Icons.equalizer_rounded,
                   tooltip: 'Equalizer',
@@ -555,7 +557,8 @@ class _PlayerBodyState extends State<_PlayerBody> {
                 _PlayerAction(
                   key: const ValueKey('full-player-speed'),
                   icon: Icons.speed_rounded,
-                  tooltip: 'Playback speed, $speedLabel',
+                  tooltip:
+                      'Playback speed, ${formatPlaybackSpeed(player.speed)}',
                   active: player.speed != 1.0,
                   onPressed: (context) =>
                       openPlaybackSpeedSheet(context, player),
@@ -573,6 +576,13 @@ class _PlayerBodyState extends State<_PlayerBody> {
                   tooltip: 'Repeat ${repeat.name}',
                   toggled: repeat != RepeatMode.off,
                   onPressed: (_) => player.cycleRepeat(),
+                ),
+                _PlayerAction(
+                  key: const ValueKey('full-player-more'),
+                  icon: Icons.more_horiz_rounded,
+                  tooltip: 'More options',
+                  active: player.isAbLoopActive,
+                  onPressed: _showMore,
                 ),
               ],
             ),

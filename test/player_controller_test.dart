@@ -35,6 +35,70 @@ void main() {
   Future<void> settle() => Future<void>.delayed(Duration.zero);
 
   test(
+    'A-B loop rejects invalid points, rewinds once and clears on track change',
+    () async {
+      const start = Duration(seconds: 10);
+      const end = Duration(seconds: 20);
+      expect(player.setLoopA(), isFalse);
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      expect(player.setLoopB(), isFalse);
+      await player.seek(start);
+      expect(player.setLoopA(), isTrue);
+      await player.seek(start + const Duration(milliseconds: 499));
+      expect(player.setLoopB(), isFalse);
+      await player.seek(end);
+      expect(player.setLoopB(), isTrue);
+      expect(player.abLoop, (start, end));
+
+      final seeks = engine.seekCalls.length;
+      engine.positions
+        ..add(end)
+        ..add(end + const Duration(milliseconds: 250));
+      await settle();
+      expect(engine.seekCalls.skip(seeks), [start]);
+      expect(player.position, start);
+      expect(player.isPlaying, isTrue);
+
+      await player.seek(end);
+      expect(player.position, start);
+      player.clearAbLoop();
+      expect(player.abLoop, (null, null));
+      engine.positions.add(end);
+      await settle();
+      expect(player.position, end);
+
+      expect(player.setLoopA(), isTrue);
+      await player.seek(end + const Duration(seconds: 2));
+      expect(player.setLoopB(), isTrue);
+      await player.next();
+      expect(player.current, b);
+      expect(player.abLoop, (null, null));
+    },
+  );
+
+  test(
+    'A-B loop resumes from A on natural completion at the track end',
+    () async {
+      const start = Duration(seconds: 110);
+      await player.playTrack(a, sourceQueue: tracks, queueTitle: 'Tracks');
+      await player.seek(start);
+      expect(player.setLoopA(), isTrue);
+      await player.seek(a.duration);
+      expect(player.setLoopB(), isTrue);
+      await player.seek(start);
+      final seeks = engine.seekCalls.length;
+      engine.positions.add(a.duration);
+      engine.complete();
+      await settle();
+      expect(player.current, a);
+      expect(player.position, start);
+      expect(engine.seekCalls.skip(seeks), [start]);
+      expect(player.isPlaying, isTrue);
+      expect(engine.active, isTrue);
+    },
+  );
+
+  test(
     'relative skips serialize, clamp, and save the final position',
     () async {
       expect(player.canSeek, isFalse);

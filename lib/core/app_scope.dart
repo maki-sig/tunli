@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../data/import_service.dart';
+import '../data/lrclib_client.dart';
 import '../playback/player_controller.dart';
 import '../state/library_controller.dart';
 import '../state/player_lyrics_session.dart';
@@ -15,6 +16,7 @@ class AppScope extends InheritedWidget {
     required this.player,
     required this.playerLyrics,
     required this.importer,
+    this.lrclibClient,
     required this.settings,
     required super.child,
   });
@@ -24,6 +26,7 @@ class AppScope extends InheritedWidget {
   final PlayerController player;
   final PlayerLyricsSession playerLyrics;
   final ImportService importer;
+  final LrclibClient? lrclibClient;
   final SettingsController settings;
 
   static AppScope of(BuildContext context) =>
@@ -36,5 +39,6 @@ class AppScope extends InheritedWidget {
       player != oldWidget.player ||
       playerLyrics != oldWidget.playerLyrics ||
       importer != oldWidget.importer ||
+      lrclibClient != oldWidget.lrclibClient ||
       settings != oldWidget.settings;
 }

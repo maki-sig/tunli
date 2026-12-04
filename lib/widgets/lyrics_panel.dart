@@ -1,16 +1,23 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:flutter/rendering.dart' show RenderSliverList, ScrollDirection;
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
 import '../core/lyrics.dart';
 import '../core/lyrics_picker.dart';
 import '../core/theme.dart';
+import '../data/lrclib_client.dart';
 import '../models/track.dart';
 import '../playback/player_controller.dart';
 import '../state/library_controller.dart';
 import '../state/player_lyrics_session.dart';
+import 'lyrics_search_dialog.dart';
+import 'lyrics_timing_dialog.dart';
+import 'popup_action_label.dart';
 
 class LyricsPanel extends StatefulWidget {
   const LyricsPanel({
@@ -20,9 +27,11 @@ class LyricsPanel extends StatefulWidget {
     required this.library,
     required this.session,
     required this.size,
+    this.lrclibClient,
   });
 
   final Track track;
+  final LrclibClient? lrclibClient;
   final PlayerController player;
   final LibraryController library;
   final TrackLyricsState session;
@@ -32,14 +41,30 @@ class LyricsPanel extends StatefulWidget {
   State<LyricsPanel> createState() => _LyricsPanelState();
 }
 
+enum _LyricsAction {
+  automatic,
+  details,
+  chooseVersion,
+  edit,
+  adjustTiming,
+  remove,
+  importFile,
+}
+
 class _LyricsPanelState extends State<LyricsPanel> {
   late final Future<Lyrics?> _lyrics = widget.session.load(_load);
   ScrollController? _plainScroll;
-  bool _busy = false;
+  LrclibClient? _ownedClient;
+  _LyricsAction? _busy;
+  Lyrics? _timingPreview;
+
+  LrclibClient get _client =>
+      widget.lrclibClient ?? (_ownedClient ??= LrclibClient());
 
   @override
   void dispose() {
     _plainScroll?.dispose();
+    _ownedClient?.close();
     super.dispose();
   }
 
@@ -49,10 +74,195 @@ class _LyricsPanelState extends State<LyricsPanel> {
     return source == null ? null : parseLyrics(source);
   }
 
-  Future<void> _add() async {
-    setState(() => _busy = true);
+  Future<LrclibLyrics> _searchAutomatically() async {
+    final track = widget.track;
+    final results = await _searchCurrentTrack();
+    final result = bestLyricsMatch(
+      results,
+      trackName: track.title,
+      artistName: track.artist,
+    );
+    if (result == null) throw const FormatException('No lyrics found online.');
+    return result;
+  }
+
+  Future<LrclibLyrics?> _searchWithDetails() {
+    final track = widget.track;
+    final client = _client;
+    return showDialog<LrclibLyrics>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => LyricsSearchDialog(
+        client: client,
+        trackName: track.title,
+        artistName: track.artist,
+      ),
+    );
+  }
+
+  Future<List<LrclibLyrics>> _searchCurrentTrack() => _client.search(
+    trackName: widget.track.title,
+    artistName: widget.track.artist,
+  );
+
+  Future<LrclibLyrics?> _chooseVersion() async {
+    final results = (await _searchCurrentTrack())
+        .where((result) => result.usable)
+        .toList();
+    if (!mounted) return null;
+    if (results.isEmpty) throw const FormatException('No lyrics found online.');
+    return showDialog<LrclibLyrics>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => AlertDialog(
+        title: const Text('Choose a version'),
+        scrollable: true,
+        content: SizedBox(
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (index, result) in results.indexed)
+                LyricsSearchResultTile(index: index, result: result),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<({Uint8List bytes, String extension})?> _editLyrics() async {
+    final track = widget.track;
+    final original = await widget.library.lyricsText(track.id);
+    if (!mounted) return null;
+    if (original == null) {
+      throw const FormatException('The lyrics file could not be read.');
+    }
+    final form = GlobalKey<FormState>();
+    var text = original;
+    final edited = await showDialog<String>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => AlertDialog(
+        title: const Text('Edit lyrics'),
+        scrollable: true,
+        content: SizedBox(
+          width: 400,
+          child: Form(
+            key: form,
+            child: Semantics(
+              label: 'Lyrics',
+              child: TextFormField(
+                key: const ValueKey('lyrics-editor-text'),
+                initialValue: original,
+                minLines: 4,
+                maxLines: 10,
+                onChanged: (value) => text = value,
+                validator: (value) =>
+                    (value ?? '').trim().isEmpty ? 'Enter some lyrics.' : null,
+              ),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) {
+                Navigator.pop(context, text.trim());
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (edited == null) return null;
+    final extension = p.extension(track.lyricsPath ?? '').toLowerCase();
+    return (
+      bytes: Uint8List.fromList(utf8.encode(edited)),
+      extension: extension == '.lrc' ? 'lrc' : 'txt',
+    );
+  }
+
+  Future<({Uint8List bytes, String extension})?> _adjustTiming() async {
+    final source = await widget.library.lyricsText(widget.track.id);
+    if (!mounted) return null;
+    if (source == null) {
+      throw const FormatException('The lyrics file could not be read.');
+    }
+    final offset = await showDialog<int>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => LyricsTimingDialog(
+        source: source,
+        onPreview: (lyrics) {
+          if (mounted) setState(() => _timingPreview = lyrics);
+        },
+      ),
+    );
+    if (offset == null) return null;
+    return (
+      bytes: Uint8List.fromList(utf8.encode(applyLrcOffset(source, offset))),
+      extension: 'lrc',
+    );
+  }
+
+  Future<void> _removeLyrics() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => AlertDialog(
+        title: const Text('Remove lyrics?'),
+        content: const Text('Remove the lyrics file from this track?'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: context.palette.destructiveTextButtonStyle,
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await widget.library.removeLyrics(widget.track.id);
+  }
+
+  Future<void> _runAction(_LyricsAction action) async {
+    if (_busy != null) return;
+    setState(() => _busy = action);
     try {
-      final file = await pickLyrics();
+      if (action == _LyricsAction.remove) {
+        await _removeLyrics();
+        return;
+      }
+      final file = switch (action) {
+        _LyricsAction.automatic => lyricsPayload(await _searchAutomatically()),
+        _LyricsAction.details || _LyricsAction.chooseVersion =>
+          switch (await (action == _LyricsAction.details
+              ? _searchWithDetails()
+              : _chooseVersion())) {
+            final result? => lyricsPayload(result),
+            null => null,
+          },
+        _LyricsAction.edit => await _editLyrics(),
+        _LyricsAction.adjustTiming => await _adjustTiming(),
+        _LyricsAction.importFile => await pickLyrics(),
+        _LyricsAction.remove => null,
+      };
       if (!mounted || file == null) return;
       await widget.library.setLyrics(
         widget.track.id,
@@ -66,14 +276,50 @@ class _LyricsPanelState extends State<LyricsPanel> {
           content: Text(
             error is FormatException
                 ? error.message
+                : action == _LyricsAction.remove
+                ? 'The lyrics file could not be removed.'
                 : 'The lyrics file could not be added.',
           ),
         ),
       );
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _timingPreview = null;
+        });
+      }
     }
   }
+
+  Widget _action(
+    _LyricsAction action,
+    String key,
+    IconData icon,
+    String label,
+  ) => OutlinedButton(
+    key: ValueKey(key),
+    onPressed: _busy == null ? () => _runAction(action) : null,
+    style: OutlinedButton.styleFrom(
+      minimumSize: const Size(0, 36),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.s,
+        vertical: AppSpacing.xs,
+      ),
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    ),
+    child: Wrap(
+      alignment: WrapAlignment.center,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      children: [
+        if (_busy == action) const _LyricsProgress() else Icon(icon, size: 16),
+        Text(label, textAlign: TextAlign.center),
+      ],
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -121,30 +367,109 @@ class _LyricsPanelState extends State<LyricsPanel> {
         if (lyrics == null || lyrics.lines.isEmpty) {
           return _empty(context, inset, compact);
         }
-        if (lyrics.synced) {
-          return _SyncedLyrics(
-            lyrics: lyrics,
-            session: widget.session,
-            player: widget.player,
-            size: widget.size,
-            inset: inset,
-          );
-        }
-        return SingleChildScrollView(
-          controller: _plainScroll ??= ScrollController(
-            initialScrollOffset: widget.session.scrollOffset,
-            keepScrollOffset: false,
-          ),
-          primary: false,
-          padding: EdgeInsets.all(inset),
-          child: Text(
-            lyrics.lines.map((line) => line.text).join('\n'),
-            style: bodyText.copyWith(color: palette.muted, height: 1.6),
-          ),
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            if (lyrics.synced)
+              _SyncedLyrics(
+                lyrics: _timingPreview ?? lyrics,
+                session: widget.session,
+                player: widget.player,
+                size: widget.size,
+                inset: inset,
+              )
+            else
+              SingleChildScrollView(
+                controller: _plainScroll ??= ScrollController(
+                  initialScrollOffset: widget.session.scrollOffset,
+                  keepScrollOffset: false,
+                ),
+                primary: false,
+                padding: EdgeInsets.fromLTRB(
+                  inset,
+                  inset + (compact ? 36 : 44),
+                  inset,
+                  inset,
+                ),
+                child: Text(
+                  lyrics.lines.map((line) => line.text).join('\n'),
+                  style: bodyText.copyWith(color: palette.muted, height: 1.6),
+                ),
+              ),
+            PositionedDirectional(
+              top: compact ? 6 : AppSpacing.s,
+              end: compact ? 6 : AppSpacing.s,
+              child: _menu(context, compact ? 36 : 44, synced: lyrics.synced),
+            ),
+          ],
         );
       },
     );
   }
+
+  Widget _menu(BuildContext context, double size, {required bool synced}) =>
+      PopupMenuButton<_LyricsAction>(
+        key: const ValueKey('lyrics-menu'),
+        tooltip: 'Lyrics options',
+        enabled: _busy == null,
+        padding: EdgeInsets.zero,
+        style: context.palette.searchActionStyle.copyWith(
+          fixedSize: WidgetStatePropertyAll(Size.square(size)),
+          minimumSize: const WidgetStatePropertyAll(Size.zero),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+        icon: _busy == null
+            ? const Icon(Icons.more_horiz_rounded, size: 18)
+            : const _LyricsProgress(),
+        popUpAnimationStyle: modalAnimation(context),
+        onSelected: _runAction,
+        itemBuilder: (_) => [
+          for (final (action, key, icon, label) in [
+            (
+              _LyricsAction.edit,
+              'lyrics-menu-edit',
+              Icons.edit_note_rounded,
+              'Edit lyrics',
+            ),
+            if (synced)
+              (
+                _LyricsAction.adjustTiming,
+                'lyrics-menu-adjust-timing',
+                Icons.schedule_rounded,
+                'Adjust timing',
+              ),
+            (
+              _LyricsAction.automatic,
+              'lyrics-menu-search-again',
+              Icons.travel_explore_rounded,
+              'Search again',
+            ),
+            (
+              _LyricsAction.details,
+              'lyrics-menu-search-details',
+              Icons.manage_search_rounded,
+              'Search with different details',
+            ),
+            (
+              _LyricsAction.chooseVersion,
+              'lyrics-menu-choose-version',
+              Icons.list_alt_rounded,
+              'Choose a version',
+            ),
+            (
+              _LyricsAction.remove,
+              'lyrics-menu-remove',
+              Icons.delete_outline_rounded,
+              'Remove lyrics',
+            ),
+          ])
+            PopupMenuItem(
+              value: action,
+              key: ValueKey(key),
+              child: PopupActionLabel(icon: icon, label: label),
+            ),
+        ],
+      );
 
   Widget _empty(BuildContext context, double inset, bool compact) =>
       LayoutBuilder(
@@ -167,39 +492,29 @@ class _LyricsPanelState extends State<LyricsPanel> {
                   textAlign: TextAlign.center,
                   style: titleText,
                 ),
-                if (!compact) ...[
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    'Add a .lrc or .txt file for this track.',
-                    textAlign: TextAlign.center,
-                    style: context.metaText,
-                  ),
-                ],
-                const SizedBox(height: AppSpacing.s),
-                OutlinedButton(
-                  key: const ValueKey('lyrics-add'),
-                  onPressed: _busy ? null : _add,
-                  style: OutlinedButton.styleFrom(
-                    minimumSize: const Size(0, 36),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.s,
-                      vertical: AppSpacing.xs,
+                const SizedBox(height: AppSpacing.l),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: AppSpacing.s),
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 184),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      spacing: AppSpacing.s,
+                      children: [
+                        _action(
+                          _LyricsAction.automatic,
+                          'lyrics-search-online',
+                          Icons.search_rounded,
+                          'Search online',
+                        ),
+                        _action(
+                          _LyricsAction.importFile,
+                          'lyrics-import',
+                          Icons.upload_file_rounded,
+                          'Import .lrc or .txt file',
+                        ),
+                      ],
                     ),
-                    visualDensity: VisualDensity.standard,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  ),
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: AppSpacing.xs,
-                    runSpacing: AppSpacing.xs,
-                    children: [
-                      if (_busy)
-                        const _LyricsProgress()
-                      else
-                        const Icon(Icons.upload_file_rounded, size: 16),
-                      const Text('Add lyrics', textAlign: TextAlign.center),
-                    ],
                   ),
                 ),
               ],
@@ -286,7 +601,6 @@ class _SyncedLyricsState extends State<_SyncedLyrics> {
     }
     if (oldWidget.lyrics != widget.lyrics ||
         oldWidget.player != widget.player) {
-      widget.session.followActive = true;
       _active = widget.lyrics.activeIndex(widget.player.position);
       _scheduleScroll();
     }

@@ -7,6 +7,7 @@ import '../models/track.dart';
 import '../screens/edit_track_details_page.dart';
 import 'artwork.dart';
 import 'playing_indicator.dart';
+import 'popup_action_label.dart';
 
 enum _TrackAction { play, playNext, queue, favorite, edit, remove }
 
@@ -54,23 +55,7 @@ class _TrackTileState extends State<TrackTile> {
       case _TrackAction.favorite:
         await scope.library.toggleFavorite(track.id);
       case _TrackAction.edit:
-        await openEditTrackDetails(
-          context,
-          track,
-          onSave: (edit) => scope.library.updateTrackDetails(
-            track.id,
-            title: edit.title,
-            artist: edit.artist,
-            album: edit.album,
-            genre: edit.genre,
-            year: edit.year,
-            trackNumber: edit.trackNumber,
-            newArtBytes: edit.newArtBytes,
-            newArtExtension: edit.newArtExtension,
-            removeArt: edit.removeArt,
-            removeLyricsPath: edit.removeLyricsPath,
-          ),
-        );
+        await openLibraryTrackEditor(context, track);
       case _TrackAction.remove:
         if (!widget.showRemove) return;
         if (widget.onRemove case final remove?) {
@@ -93,6 +78,7 @@ class _TrackTileState extends State<TrackTile> {
               ),
               TextButton(
                 onPressed: () => Navigator.pop(context, true),
+                style: context.palette.destructiveTextButtonStyle,
                 child: const Text('Remove'),
               ),
             ],
@@ -213,30 +199,50 @@ class _TrackTileState extends State<TrackTile> {
                           itemBuilder: (context) => [
                             const PopupMenuItem(
                               value: _TrackAction.play,
-                              child: Text('Play'),
+                              child: PopupActionLabel(
+                                icon: Icons.play_arrow_rounded,
+                                label: 'Play',
+                              ),
                             ),
                             const PopupMenuItem(
                               value: _TrackAction.playNext,
-                              child: Text('Play next'),
+                              child: PopupActionLabel(
+                                icon: Icons.queue_play_next_rounded,
+                                label: 'Play next',
+                              ),
                             ),
                             const PopupMenuItem(
                               value: _TrackAction.queue,
-                              child: Text('Add to queue'),
+                              child: PopupActionLabel(
+                                icon: Icons.add_to_queue_rounded,
+                                label: 'Add to queue',
+                              ),
                             ),
                             PopupMenuItem(
                               value: _TrackAction.favorite,
-                              child: Text(
-                                track.favorite ? 'Unfavorite' : 'Favorite',
+                              child: PopupActionLabel(
+                                icon: track.favorite
+                                    ? Icons.favorite_border_rounded
+                                    : Icons.favorite_rounded,
+                                label: track.favorite
+                                    ? 'Unfavorite'
+                                    : 'Favorite',
                               ),
                             ),
                             const PopupMenuItem(
                               value: _TrackAction.edit,
-                              child: Text('Edit'),
+                              child: PopupActionLabel(
+                                icon: Icons.edit_outlined,
+                                label: 'Edit',
+                              ),
                             ),
                             if (widget.showRemove)
                               PopupMenuItem(
                                 value: _TrackAction.remove,
-                                child: Text(widget.removeLabel),
+                                child: PopupActionLabel(
+                                  icon: Icons.remove_circle_outline_rounded,
+                                  label: widget.removeLabel,
+                                ),
                               ),
                           ],
                         ),
