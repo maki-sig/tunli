@@ -47,3 +47,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // The playback lifecycle hook uses the service provided by audio_service.
+    implementation("androidx.media:media:1.7.0")
+}
