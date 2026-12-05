@@ -4,7 +4,22 @@
   <img src="assets/tunli_logo.png" alt="Tunli logo" width="160" />
 </p>
 
-Tunli is an offline-first music player built with Flutter for Android, iOS, Windows, macOS, and Linux. It starts with an empty library. Import your own audio, organize it into playlists, and listen offline.
+Tunli is an offline-first basic music player built with Flutter and currently targets Android and Windows. It starts with an empty library. Import your own audio, organize it into playlists, and listen offline.
+
+## Download
+
+### Android
+
+Tunli 1.0.0 was built in Android release mode and signed with the Android debug key.
+
+1. Open the [Tunli v1.0.0 release](https://github.com/maki-sig/tunli/releases/tag/v1.0.0) and look for the `.apk` under **Assets**. Sign in with a GitHub account that has repository access if prompted.
+2. Download the APK and open it on your Android device. If prompted, allow the app opening the APK to install it.
+
+If the release asset is unavailable, run `flutter build apk --release` from the project root. The APK will be at `build/app/outputs/flutter-apk/app-release.apk`.
+
+### Windows
+
+To build the Windows desktop app from source, run `flutter build windows --release`.
 
 ## Integrated YouTube-to-MP3 converter
 
@@ -35,8 +50,8 @@ Tunli can download MP3 audio from a YouTube link and stage it for import into yo
 ## Supported formats and platform notes
 
 - **Audio formats.** MP3, M4A, AAC, WAV, FLAC, OGG, and Opus. Decoding depends on the platform’s available codecs.
-- **Background playback.** Android and iOS keep playing when Tunli is in the background or the screen is locked. Use Android’s media notification or iOS Control Center for playback controls. On Android, pausing keeps the controls available. Stopping playback or swiping Tunli out of Recents closes the media session and saves your position. Android controls the notification layout, so the controls can vary by device and version.
-- **Equalizer.** Tunli adjusts and remembers band levels on supported Android devices. Windows, macOS, and Linux offer a shortcut to system sound settings. On iOS, the equalizer panel shows platform availability.
+- **Background playback on Android.** Tunli keeps playing when it is in the background or the screen is locked. Use the media notification to control playback. Pausing keeps the controls available. Stopping playback or swiping Tunli out of Recents closes the media session and saves your position. The notification layout can vary by device and Android version.
+- **Equalizer.** Tunli adjusts and remembers band levels on supported Android devices. On Windows, it offers a shortcut to system sound settings.
 
 ## Development
 
@@ -47,4 +62,4 @@ flutter analyze
 flutter test
 ```
 
-Windows Flutter builds require permission to create plugin links. On Linux, audio playback requires GStreamer, and file selection requires a desktop portal or a supported dialog backend.
+Windows Flutter builds require permission to create plugin links.
