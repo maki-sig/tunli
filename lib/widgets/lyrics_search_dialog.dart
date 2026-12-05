@@ -133,26 +133,74 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
   Widget build(BuildContext context) => LyricsFormDialog(
     title: 'Search lyrics',
     width: 520,
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _field('Track name', _track, TextInputAction.next),
-        const SizedBox(height: AppSpacing.s),
-        _field('Artist name', _artist, TextInputAction.search),
-        if (_searching)
-          const Padding(
-            padding: EdgeInsets.only(top: AppSpacing.m),
-            child: LinearProgressIndicator(),
-          ),
-        if (_message case final message?)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.m),
-            child: Semantics(liveRegion: true, child: Text(message)),
-          ),
-        for (final (index, result) in _results.indexed)
-          LyricsSearchResultTile(index: index, result: result),
-      ],
+    scrollable: false,
+    content: ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 560),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final form = Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _field('Track name', _track, TextInputAction.next),
+              const SizedBox(height: AppSpacing.s),
+              _field('Artist name', _artist, TextInputAction.search),
+              if (_searching)
+                const Padding(
+                  padding: EdgeInsets.only(top: AppSpacing.m),
+                  child: LinearProgressIndicator(),
+                ),
+              if (_message case final message?)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.m),
+                  child: Semantics(liveRegion: true, child: Text(message)),
+                ),
+              const SizedBox(height: AppSpacing.s),
+            ],
+          );
+          final hasResults = _results.isNotEmpty;
+          final results = SliverList.builder(
+            itemCount: _results.length,
+            itemBuilder: (_, index) =>
+                LyricsSearchResultTile(index: index, result: _results[index]),
+          );
+          final disclaimer = Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.s),
+            child: Text(
+              'Lyrics results are provided by LRCLIB. Availability and accuracy may vary.',
+              style: context.metaText,
+            ),
+          );
+
+          // Very short viewports (such as when the keyboard is open) need
+          // room to scroll to the fields while keeping the dialog actions fixed.
+          final minPinnedHeight =
+              140 + 5 * MediaQuery.textScalerOf(context).scale(14);
+          if (constraints.maxHeight < minPinnedHeight) {
+            return CustomScrollView(
+              primary: false,
+              shrinkWrap: !hasResults,
+              slivers: [
+                SliverToBoxAdapter(child: form),
+                if (hasResults) results,
+                SliverToBoxAdapter(child: disclaimer),
+              ],
+            );
+          }
+
+          return Column(
+            mainAxisSize: hasResults ? MainAxisSize.max : MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              form,
+              if (hasResults)
+                Expanded(
+                  child: CustomScrollView(primary: false, slivers: [results]),
+                ),
+              disclaimer,
+            ],
+          );
+        },
+      ),
     ),
     actions: [
       FilledButton(

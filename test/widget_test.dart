@@ -599,12 +599,16 @@ void main() {
         addTearDown(tester.view.resetPhysicalSize);
       }
       final response = Completer<http.Response>();
+      var detailsSearches = 0;
       final client = LrclibClient(
-        client: MockClient((request) {
+        client: MockClient((request) async {
           expect(request.url.queryParameters, {
             'track_name': details ? 'Alternate title' : a.title,
             'artist_name': a.artist,
           });
+          if (details && ++detailsSearches == 2) {
+            return http.Response('[]', 200);
+          }
           return response.future;
         }),
       );
@@ -662,6 +666,16 @@ void main() {
         await tester.ensureVisible(automatic);
         await tester.tap(automatic);
       }
+      final fixedSearchElements = <Finder>[];
+      final search = find.widgetWithText(FilledButton, 'Search');
+      final disclaimer = find.text(
+        'Lyrics results are provided by LRCLIB. Availability and accuracy may vary.',
+      );
+      double dialogExtent() =>
+          tester.getBottomLeft(search).dy -
+          tester.getTopLeft(find.text('Search lyrics')).dy;
+      double? initialExtent;
+      double? loadingExtent;
       if (details) {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
@@ -695,9 +709,32 @@ void main() {
         }
         await tester.enterText(fields.last, a.artist);
         await tester.enterText(fields.first, 'Alternate title');
-        await tester.tap(find.widgetWithText(FilledButton, 'Search'));
+        addTearDown(tester.view.resetViewInsets);
+        tester.view.viewInsets = FakeViewPadding(
+          bottom: 300 * tester.view.devicePixelRatio,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('Search lyrics').hitTestable(), findsOneWidget);
+        expect(search.hitTestable(), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        tester.view.resetViewInsets();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        initialExtent = dialogExtent();
+        for (final widget in [
+          find.text('Search lyrics'),
+          fields.last,
+          search,
+          disclaimer,
+        ]) {
+          expect(widget.hitTestable(), findsOneWidget);
+          fixedSearchElements.add(widget);
+        }
+        await tester.tap(search);
       }
       await tester.pump();
+      if (details) loadingExtent = dialogExtent();
       if (!menuAction) {
         for (final button in [automatic, local]) {
           expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
@@ -720,6 +757,13 @@ void main() {
                 'albumName': 'Online album',
                 if (chooses) 'plainLyrics': lyrics else 'syncedLyrics': lyrics,
               },
+            if (details)
+              for (var i = 1; i <= 18; i++)
+                {
+                  'trackName': 'Alternate recording $i',
+                  'artistName': a.artist,
+                  'plainLyrics': 'Other lyric $i',
+                },
           ]),
           200,
         ),
@@ -754,6 +798,45 @@ void main() {
           ),
           findsOneWidget,
         );
+      }
+      if (details) {
+        final resultsExtent = dialogExtent();
+        expect(resultsExtent, greaterThan(initialExtent!));
+        expect(resultsExtent, greaterThan(loadingExtent!));
+        final fixedBounds = fixedSearchElements.map(tester.getRect).toList();
+        final dialog = find.byType(AlertDialog);
+        final results = find
+            .descendant(of: dialog, matching: find.byType(Scrollable))
+            .last;
+        final lastResult = find.byKey(
+          const ValueKey('lyrics-search-result-18'),
+        );
+        await tester.scrollUntilVisible(lastResult, 220, scrollable: results);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(lastResult.hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Close').hitTestable(), findsOneWidget);
+        for (final widget in fixedSearchElements) {
+          expect(widget.hitTestable(), findsOneWidget);
+        }
+        expect(fixedSearchElements.map(tester.getRect), fixedBounds);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('lyrics-search-result-0')),
+          -220,
+          scrollable: results,
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+
+        await tester.tap(search);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(find.text('No lyrics found.'), findsOneWidget);
+        expect(disclaimer.hitTestable(), findsOneWidget);
+        expect(dialogExtent(), lessThan(resultsExtent));
+        await tester.tap(search);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
       }
       if (chooses) {
         final result = find.byKey(
