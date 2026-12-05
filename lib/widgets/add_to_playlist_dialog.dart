@@ -5,21 +5,24 @@ import '../models/playlist.dart';
 import '../state/playlist_controller.dart';
 import 'playlist_cover.dart';
 
-Future<List<String>?> openAddToPlaylistDialog(
+typedef PlaylistAddResult = ({List<String> playlists, int tracksAdded});
+
+Future<PlaylistAddResult?> openAddToPlaylistDialog(
   BuildContext context, {
   required PlaylistController playlists,
-  required String trackId,
-}) => showDialog<List<String>>(
+  required Iterable<String> trackIds,
+}) => showDialog<PlaylistAddResult>(
   context: context,
   animationStyle: modalAnimation(context),
-  builder: (_) => _AddToPlaylistDialog(playlists: playlists, trackId: trackId),
+  builder: (_) =>
+      _AddToPlaylistDialog(playlists: playlists, trackIds: trackIds.toSet()),
 );
 
 class _AddToPlaylistDialog extends StatefulWidget {
-  const _AddToPlaylistDialog({required this.playlists, required this.trackId});
+  const _AddToPlaylistDialog({required this.playlists, required this.trackIds});
 
   final PlaylistController playlists;
-  final String trackId;
+  final Set<String> trackIds;
 
   @override
   State<_AddToPlaylistDialog> createState() => _AddToPlaylistDialogState();
@@ -28,11 +31,12 @@ class _AddToPlaylistDialog extends StatefulWidget {
 class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
   final _selected = <String>{};
   final _added = <String, String>{};
+  final _addedTrackIds = <String>{};
   bool _saving = false;
   String? _error;
 
-  bool _containsTrack(Playlist playlist) =>
-      playlist.trackIds.contains(widget.trackId);
+  bool _containsTracks(Playlist playlist) =>
+      widget.trackIds.every(playlist.trackIds.contains);
 
   Future<void> _save(List<Playlist> selected) async {
     if (_saving || selected.isEmpty) return;
@@ -42,14 +46,18 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
     });
 
     final playlists = widget.playlists;
-    final trackId = widget.trackId;
+    final trackIds = widget.trackIds;
     var failed = false;
     for (final playlist in selected) {
       try {
-        await playlists.addTracks(playlist.id, [trackId]);
+        final existing =
+            playlists.byId(playlist.id)?.trackIds ?? const <String>[];
+        final missing = trackIds.where((id) => !existing.contains(id)).toSet();
+        await playlists.addTracks(playlist.id, missing);
         final saved = playlists.byId(playlist.id);
-        if (saved != null && saved.trackIds.contains(trackId)) {
+        if (saved != null && _containsTracks(saved)) {
           _added[saved.id] = saved.name;
+          _addedTrackIds.addAll(missing);
           _selected.remove(playlist.id);
         } else {
           failed = true;
@@ -68,7 +76,10 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
             : 'The track could not be added to all selected playlists.';
       });
     } else {
-      Navigator.pop(context, _added.values.toList());
+      Navigator.pop(context, (
+        playlists: _added.values.toList(),
+        tracksAdded: _addedTrackIds.length,
+      ));
     }
   }
 
@@ -79,7 +90,7 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
       final playlists = widget.playlists.playlists;
       final selected = [
         for (final playlist in playlists)
-          if (_selected.contains(playlist.id) && !_containsTrack(playlist))
+          if (_selected.contains(playlist.id) && !_containsTracks(playlist))
             playlist,
       ];
       return PopScope(
@@ -122,9 +133,9 @@ class _AddToPlaylistDialogState extends State<_AddToPlaylistDialog> {
                       ],
                     ),
                     value:
-                        _containsTrack(playlist) ||
+                        _containsTracks(playlist) ||
                         _selected.contains(playlist.id),
-                    onChanged: _saving || _containsTrack(playlist)
+                    onChanged: _saving || _containsTracks(playlist)
                         ? null
                         : (checked) => setState(() {
                             if (checked == true) {

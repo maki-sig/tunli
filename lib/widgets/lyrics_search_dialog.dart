@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
 import '../data/lrclib_client.dart';
+import 'lyrics_form_dialog.dart';
 
 class LyricsSearchDialog extends StatefulWidget {
   const LyricsSearchDialog({
@@ -129,38 +130,31 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
   );
 
   @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Search lyrics'),
-    scrollable: true,
-    content: SizedBox(
-      width: 400,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _field('Track name', _track, TextInputAction.next),
-          const SizedBox(height: AppSpacing.s),
-          _field('Artist name', _artist, TextInputAction.search),
-          if (_searching)
-            const Padding(
-              padding: EdgeInsets.only(top: AppSpacing.m),
-              child: LinearProgressIndicator(),
-            ),
-          if (_message case final message?)
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.m),
-              child: Semantics(liveRegion: true, child: Text(message)),
-            ),
-          for (final (index, result) in _results.indexed)
-            LyricsSearchResultTile(index: index, result: result),
-        ],
-      ),
+  Widget build(BuildContext context) => LyricsFormDialog(
+    title: 'Search lyrics',
+    width: 520,
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _field('Track name', _track, TextInputAction.next),
+        const SizedBox(height: AppSpacing.s),
+        _field('Artist name', _artist, TextInputAction.search),
+        if (_searching)
+          const Padding(
+            padding: EdgeInsets.only(top: AppSpacing.m),
+            child: LinearProgressIndicator(),
+          ),
+        if (_message case final message?)
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.m),
+            child: Semantics(liveRegion: true, child: Text(message)),
+          ),
+        for (final (index, result) in _results.indexed)
+          LyricsSearchResultTile(index: index, result: result),
+      ],
     ),
     actions: [
-      TextButton(
-        onPressed: () => Navigator.pop(context),
-        child: const Text('Cancel'),
-      ),
       FilledButton(
         onPressed: _searching ? null : _search,
         child: const Text('Search'),

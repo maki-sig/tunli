@@ -15,6 +15,7 @@ import '../widgets/playlist_cover.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/query_action_row.dart';
+import '../widgets/track_selection_bar.dart';
 import '../widgets/track_tile.dart';
 import 'edit_playlist_page.dart';
 
@@ -81,20 +82,15 @@ class _PlaylistsPageState extends State<PlaylistsPage>
         final selected = _selectedId == null
             ? null
             : playlists.byId(_selectedId!);
-        return PopScope(
-          canPop: !widget.active || selected == null,
-          onPopInvokedWithResult: (didPop, _) {
-            if (!didPop && widget.active && selected != null) _back();
-          },
-          child: selected == null
-              ? _list(context, scope)
-              : _PlaylistDetail(
-                  key: ValueKey(selected.id),
-                  playlist: selected,
-                  debounce: widget.debounce,
-                  onBack: _back,
-                ),
-        );
+        return selected == null
+            ? _list(context, scope)
+            : _PlaylistDetail(
+                key: ValueKey(selected.id),
+                playlist: selected,
+                debounce: widget.debounce,
+                active: widget.active,
+                onBack: _back,
+              );
       },
     );
   }
@@ -421,11 +417,13 @@ class _PlaylistDetail extends StatefulWidget {
     required this.playlist,
     required this.debounce,
     required this.onBack,
+    required this.active,
   });
 
   final Playlist playlist;
   final Duration debounce;
   final VoidCallback onBack;
+  final bool active;
 
   @override
   State<_PlaylistDetail> createState() => _PlaylistDetailState();
@@ -435,6 +433,72 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
     with _PlaylistSearch<_PlaylistDetail> {
   TrackFilter _filter = const TrackFilter();
   bool _showQuery = false;
+
+  final _selectedIds = <String>{};
+  bool _removing = false;
+
+  void _back() {
+    if (_removing) return;
+    if (_selectedIds.isEmpty) {
+      widget.onBack();
+    } else {
+      setState(_selectedIds.clear);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_PlaylistDetail oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _selectedIds.retainAll(widget.playlist.trackIds);
+    if (!widget.active) _selectedIds.clear();
+  }
+
+  void _toggleSelected(String id) {
+    if (_removing) return;
+    setState(() {
+      if (!_selectedIds.add(id)) _selectedIds.remove(id);
+    });
+  }
+
+  Future<void> _removeSelected() async {
+    if (_removing || playlist.isSystem || _selectedIds.isEmpty) return;
+    final playlists = AppScope.of(context).playlists;
+    final ids = _selectedIds.toSet();
+    final id = playlist.id;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (context) => AlertDialog(
+        title: const Text('Remove from playlist?'),
+        content: Text(
+          'Remove ${countLabel(ids.length, 'song')} from this playlist?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(context, true),
+            style: context.palette.destructiveTextButtonStyle,
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => _removing = true);
+    try {
+      await playlists.removePlaylistTracks(id, ids);
+      if (mounted) _selectedIds.clear();
+    } catch (_) {
+      playlists.reportWarning(
+        'The selected songs could not be removed from the playlist.',
+      );
+    } finally {
+      if (mounted) setState(() => _removing = false);
+    }
+  }
 
   Playlist get playlist => widget.playlist;
 
@@ -525,7 +589,8 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
     const playIcon = Icon(Icons.play_arrow_rounded, size: 18);
     const playLabel = Text('Play');
 
-    return CustomScrollView(
+    final selecting = _selectedIds.isNotEmpty;
+    final scroll = CustomScrollView(
       key: const ValueKey('playlist-detail-scroll'),
       slivers: [
         SliverToBoxAdapter(
@@ -539,7 +604,7 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
                     IconButton(
                       tooltip: 'Back to playlists',
                       icon: const Icon(Icons.arrow_back_rounded, size: 20),
-                      onPressed: widget.onBack,
+                      onPressed: _back,
                     ),
                     const SizedBox(width: AppSpacing.s),
                     Expanded(
@@ -724,6 +789,12 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
                 key: ValueKey(track.id),
                 track: track,
                 onPlay: () => play(track),
+                selectionMode: selecting,
+                selected: _selectedIds.contains(track.id),
+                onSelect: () => _toggleSelected(track.id),
+                onLongSelect: playlist.isSystem
+                    ? null
+                    : () => _toggleSelected(track.id),
                 removeLabel: 'Remove from playlist',
                 showRemove: !playlist.isSystem,
                 onRemove: playlist.isSystem
@@ -744,6 +815,40 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
             },
           ),
       ],
+    );
+    return PopScope(
+      canPop: !widget.active,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && widget.active) _back();
+      },
+      child: Column(
+        children: [
+          Expanded(child: scroll),
+          TrackSelectionBar(
+            barKey: const ValueKey('playlist-selection-bar'),
+            count: _selectedIds.length,
+            busy: _removing,
+            actions: [
+              IconButton(
+                key: const ValueKey('playlist-selection-cancel'),
+                tooltip: 'Cancel selection',
+                style: context.palette.searchActionStyle,
+                onPressed: _removing ? null : _back,
+                icon: const Icon(Icons.close_rounded, size: 18),
+              ),
+              IconButton(
+                key: const ValueKey('playlist-selection-remove'),
+                tooltip: 'Remove from playlist',
+                style: context.palette.destructiveIconButtonStyle,
+                onPressed: _removing || _selectedIds.isEmpty
+                    ? null
+                    : _removeSelected,
+                icon: const Icon(Icons.remove_circle_outline_rounded, size: 18),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }

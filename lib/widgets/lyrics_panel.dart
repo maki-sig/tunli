@@ -15,6 +15,7 @@ import '../models/track.dart';
 import '../playback/player_controller.dart';
 import '../state/library_controller.dart';
 import '../state/player_lyrics_session.dart';
+import 'lyrics_form_dialog.dart';
 import 'lyrics_search_dialog.dart';
 import 'lyrics_timing_dialog.dart';
 import 'popup_action_label.dart';
@@ -114,25 +115,32 @@ class _LyricsPanelState extends State<LyricsPanel> {
     return showDialog<LrclibLyrics>(
       context: context,
       animationStyle: modalAnimation(context),
-      builder: (context) => AlertDialog(
-        title: const Text('Choose a version'),
-        scrollable: true,
+      builder: (context) => LyricsFormDialog(
+        title: 'Choose a version',
+        width: 560,
+        scrollable: false,
         content: SizedBox(
-          width: 400,
+          height: math.min(520, MediaQuery.sizeOf(context).height * .55),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             children: [
-              for (final (index, result) in results.indexed)
-                LyricsSearchResultTile(index: index, result: result),
+              Expanded(
+                child: ListView.builder(
+                  primary: false,
+                  itemCount: results.length,
+                  itemBuilder: (_, index) => LyricsSearchResultTile(
+                    index: index,
+                    result: results[index],
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.s),
+              Text(
+                'Lyrics results are provided by LRCLIB. Availability and accuracy may vary.',
+                style: context.metaText,
+              ),
             ],
           ),
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
-        ],
       ),
     );
   }
@@ -149,32 +157,26 @@ class _LyricsPanelState extends State<LyricsPanel> {
     final edited = await showDialog<String>(
       context: context,
       animationStyle: modalAnimation(context),
-      builder: (context) => AlertDialog(
-        title: const Text('Edit lyrics'),
-        scrollable: true,
-        content: SizedBox(
-          width: 400,
-          child: Form(
-            key: form,
-            child: Semantics(
-              label: 'Lyrics',
-              child: TextFormField(
-                key: const ValueKey('lyrics-editor-text'),
-                initialValue: original,
-                minLines: 4,
-                maxLines: 10,
-                onChanged: (value) => text = value,
-                validator: (value) =>
-                    (value ?? '').trim().isEmpty ? 'Enter some lyrics.' : null,
-              ),
+      builder: (context) => LyricsFormDialog(
+        title: 'Edit lyrics',
+        width: 720,
+        content: Form(
+          key: form,
+          child: Semantics(
+            label: 'Lyrics',
+            child: TextFormField(
+              key: const ValueKey('lyrics-editor-text'),
+              initialValue: original,
+              style: bodyText,
+              minLines: 10,
+              maxLines: 18,
+              onChanged: (value) => text = value,
+              validator: (value) =>
+                  (value ?? '').trim().isEmpty ? 'Enter some lyrics.' : null,
             ),
           ),
         ),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
-          ),
           FilledButton(
             onPressed: () {
               if (form.currentState!.validate()) {

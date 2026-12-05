@@ -422,14 +422,16 @@ class _ImportPageState extends State<ImportPage> {
           spacing: AppSpacing.s,
           runSpacing: AppSpacing.s,
           children: [
-            FilledButton(
+            FilledButton.icon(
               onPressed: _busy ? null : () => _pick(folder: false),
-              child: const Text('Choose files'),
+              icon: const Icon(Icons.audio_file_outlined),
+              label: const Text('Choose files'),
             ),
             if (supportsFolders)
-              OutlinedButton(
+              OutlinedButton.icon(
                 onPressed: _busy ? null : () => _pick(folder: true),
-                child: const Text('Choose folder'),
+                icon: const Icon(Icons.folder_open_rounded),
+                label: const Text('Choose folder'),
               ),
           ],
         ),
@@ -572,22 +574,26 @@ class _ImportPageState extends State<ImportPage> {
                                 ),
                               ),
                               if (_importing)
-                                OutlinedButton(
+                                OutlinedButton.icon(
+                                  icon: const Icon(Icons.close_rounded),
                                   onPressed: _cancel
                                       ? null
                                       : () => setState(() => _cancel = true),
-                                  child: const Text('Cancel'),
+                                  label: const Text('Cancel'),
                                 )
                               else
                                 ValueListenableBuilder(
                                   valueListenable: widget.storageBusy,
                                   builder: (context, storageBusy, _) =>
-                                      FilledButton(
+                                      FilledButton.icon(
+                                        icon: const Icon(
+                                          Icons.download_done_rounded,
+                                        ),
                                         onPressed:
                                             _busy || ready == 0 || storageBusy
                                             ? null
                                             : _import,
-                                        child: Text(
+                                        label: Text(
                                           'Import ${countLabel(ready, 'track')}',
                                         ),
                                       ),

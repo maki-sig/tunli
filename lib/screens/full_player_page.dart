@@ -432,12 +432,12 @@ class _PlayerBodyState extends State<_PlayerBody> {
     final added = await openAddToPlaylistDialog(
       context,
       playlists: AppScope.of(context).playlists,
-      trackId: track.id,
+      trackIds: [track.id],
     );
-    if (added == null || added.isEmpty || !messenger.mounted) return;
-    final message = added.length == 1
-        ? 'Added to ${added.single}'
-        : 'Added to ${added.length} playlists';
+    if (added == null || added.playlists.isEmpty || !messenger.mounted) return;
+    final message = added.playlists.length == 1
+        ? 'Added to ${added.playlists.single}'
+        : 'Added to ${added.playlists.length} playlists';
     messenger.showSnackBar(SnackBar(content: Text(message)));
   }
 

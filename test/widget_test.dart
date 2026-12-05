@@ -653,6 +653,8 @@ void main() {
       if (details) {
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 350));
+        expect(find.byTooltip('Close'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
         final fields = find.descendant(
           of: find.byType(AlertDialog),
           matching: find.byType(TextField),
@@ -723,6 +725,23 @@ void main() {
         );
         expect(tester.widget<OutlinedButton>(automatic).onPressed, isNotNull);
         return;
+      }
+      if (version) {
+        expect(
+          find.text(
+            'Lyrics results are provided by LRCLIB. Availability and accuracy may vary.',
+          ),
+          findsOneWidget,
+        );
+        expect(find.byTooltip('Close'), findsOneWidget);
+        expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
+        expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(ListView),
+          ),
+          findsOneWidget,
+        );
       }
       if (chooses) {
         final result = find.byKey(
@@ -1320,6 +1339,21 @@ void main() {
 
     await select('lyrics-menu-edit');
     final editor = find.byKey(const ValueKey('lyrics-editor-text'));
+    expect(find.byTooltip('Close'), findsOneWidget);
+    expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
+    await tester.enterText(editor, 'Unsaved draft');
+    await tester.tap(find.byTooltip('Close'));
+    await tester.pumpAndSettle();
+    expect(await app.library.lyricsText(a.id), initial);
+    await select('lyrics-menu-edit');
+    expect(
+      tester
+          .widget<TextField>(
+            find.descendant(of: editor, matching: find.byType(TextField)),
+          )
+          .minLines,
+      10,
+    );
     expect(find.widgetWithText(AlertDialog, 'Lyrics'), findsNothing);
     expect(tester.widget<TextFormField>(editor).initialValue, initial);
     await tester.enterText(editor, '  ');
@@ -2560,6 +2594,111 @@ void main() {
     );
   });
 
+  testWidgets(
+    'batch playlist actions dedupe additions and remove only memberships',
+    (tester) async {
+      final app = await _pumpApp(tester, [a, b]);
+      final target = await app.playlists.createPlaylist(name: 'Batch mix');
+      final other = await app.playlists.createPlaylist(name: 'Other mix');
+      await app.playlists.addTracks(target.id, [a.id]);
+      await app.playlists.addTracks(other.id, [a.id, b.id]);
+
+      await tester.longPress(find.byKey(ValueKey(a.id)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(b.id)));
+      await tester.pumpAndSettle();
+      final add = find.byKey(
+        const ValueKey('tracks-selection-add-to-playlist'),
+      );
+      expect(
+        find.descendant(
+          of: add,
+          matching: find.byIcon(Icons.playlist_add_rounded),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(add);
+      await tester.pumpAndSettle();
+      final partial = find.byKey(ValueKey('add-to-playlist-${target.id}'));
+      final complete = find.byKey(ValueKey('add-to-playlist-${other.id}'));
+      expect(tester.widget<CheckboxListTile>(partial).value, isFalse);
+      expect(tester.widget<CheckboxListTile>(complete).value, isTrue);
+      expect(tester.widget<CheckboxListTile>(complete).onChanged, isNull);
+      await tester.tap(partial);
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, 'Save'));
+      await tester.pumpAndSettle();
+      expect(app.playlists.byId(target.id)!.trackIds, [a.id, b.id]);
+      expect(find.text('Added 1 song to Batch mix'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
+
+      await _nav(tester, 'Playlists');
+      await tester.tap(find.byKey(ValueKey('playlist-row-${target.id}')));
+      await tester.pumpAndSettle();
+      final first = find.widgetWithText(TrackTile, a.title);
+      final second = find.widgetWithText(TrackTile, b.title);
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      final cancel = find.byKey(const ValueKey('playlist-selection-cancel'));
+      expect(tester.widget<IconButton>(cancel).tooltip, 'Cancel selection');
+      expect(
+        find.descendant(of: cancel, matching: find.text('Cancel')),
+        findsNothing,
+      );
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(first, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('playlist-selection-bar')),
+        findsNothing,
+      );
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(first, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('playlist-selection-bar')),
+        findsNothing,
+      );
+      await tester.longPress(first);
+      await tester.pumpAndSettle();
+      await tester.tap(second);
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOneWidget);
+      final remove = find.byKey(const ValueKey('playlist-selection-remove'));
+      final action = tester.widget<IconButton>(remove);
+      expect(action.tooltip, 'Remove from playlist');
+      final removePalette = tester.element(remove).palette;
+      expect(action.style!.foregroundColor!.resolve({}), removePalette.error);
+      expect(action.style!.side, removePalette.searchActionStyle.side);
+      expect(action.style!.shape, removePalette.searchActionStyle.shape);
+      expect(
+        action.style!.backgroundColor,
+        removePalette.searchActionStyle.backgroundColor,
+      );
+      expect(
+        find.descendant(
+          of: remove,
+          matching: find.byIcon(Icons.remove_circle_outline_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: remove, matching: find.byType(Text)),
+        findsNothing,
+      );
+      await tester.tap(remove);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Remove'));
+      await tester.pumpAndSettle();
+      expect(app.playlists.byId(target.id)!.trackIds, isEmpty);
+      expect(app.playlists.byId(other.id)!.trackIds, [a.id, b.id]);
+      expect(app.library.tracks.map((track) => track.id), [a.id, b.id]);
+    },
+  );
+
   testWidgets('Tracks toggles selection and Cancel restores tap-to-play', (
     tester,
   ) async {
@@ -2571,7 +2710,7 @@ void main() {
     try {
       await tester.longPress(first);
       await tester.pumpAndSettle();
-      expect(find.text('1 song selected'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
       expect(find.byIcon(Icons.check_circle_rounded), findsOneWidget);
       expect(find.byTooltip('Options for ${a.title}'), findsNothing);
       expect(find.text('Play next'), findsNothing);
@@ -2585,6 +2724,42 @@ void main() {
         ),
       );
       expect(selected.properties.hint, 'Deselect ${a.title}');
+      final cancel = find.byKey(const ValueKey('tracks-selection-cancel'));
+      final add = find.byKey(
+        const ValueKey('tracks-selection-add-to-playlist'),
+      );
+      final remove = find.byKey(const ValueKey('tracks-selection-remove'));
+      final action = tester.widget<IconButton>(remove);
+      expect(action.tooltip, 'Remove from library');
+      final removePalette = tester.element(remove).palette;
+      expect(action.style!.foregroundColor!.resolve({}), removePalette.error);
+      expect(action.style!.side, removePalette.searchActionStyle.side);
+      expect(action.style!.shape, removePalette.searchActionStyle.shape);
+      expect(
+        action.style!.backgroundColor,
+        removePalette.searchActionStyle.backgroundColor,
+      );
+      expect(
+        find.descendant(
+          of: remove,
+          matching: find.byIcon(Icons.delete_outline_rounded),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: remove, matching: find.byType(Text)),
+        findsNothing,
+      );
+      expect(tester.widget<IconButton>(cancel).tooltip, 'Cancel selection');
+      expect(
+        find.descendant(of: cancel, matching: find.text('Cancel')),
+        findsNothing,
+      );
+      expect(
+        tester.getCenter(cancel).dx,
+        lessThan(tester.getCenter(remove).dx),
+      );
+      expect(tester.getCenter(remove).dx, lessThan(tester.getCenter(add).dx));
       final chrome = tester.widget<Material>(bar);
       final palette = tester.element(bar).palette;
       expect(chrome.color, palette.raised);
@@ -2597,11 +2772,11 @@ void main() {
 
       await tester.tap(second);
       await tester.pumpAndSettle();
-      expect(find.text('2 songs selected'), findsOneWidget);
+      expect(find.text('2 selected'), findsOneWidget);
       expect(app.player.current, isNull);
       await tester.tap(first);
       await tester.pumpAndSettle();
-      expect(find.text('1 song selected'), findsOneWidget);
+      expect(find.text('1 selected'), findsOneWidget);
       await tester.tap(second);
       await tester.pumpAndSettle();
       expect(bar, findsNothing);
@@ -2637,18 +2812,18 @@ void main() {
     await openConfirmation();
     await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
     await tester.pumpAndSettle();
-    expect(find.text('1 song selected'), findsOneWidget);
+    expect(find.text('1 selected'), findsOneWidget);
 
     await openConfirmation();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('1 song selected'), findsOneWidget);
+    expect(find.text('1 selected'), findsOneWidget);
 
     await openConfirmation();
     await tester.tapAt(const Offset(8, 8));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('1 song selected'), findsOneWidget);
+    expect(find.text('1 selected'), findsOneWidget);
     expect(app.library.tracks, [a, b]);
 
     await openConfirmation();
@@ -5464,6 +5639,45 @@ void main() {
     await tester.tapAt(Offset(track.right - 2, track.center.dy));
     await tester.pumpAndSettle();
     expect(store.crossfadeSeconds, 12);
+  });
+
+  testWidgets('Settings centers its content and adapts at 700 px', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    await _pumpApp(tester, []);
+    await _nav(tester, 'Settings');
+
+    final content = find.byKey(const ValueKey('settings-content'));
+    final crossfadeCard = find.ancestor(
+      of: find.byKey(const ValueKey('settings-crossfade')),
+      matching: find.byType(Card),
+    );
+    final storage = find.byKey(const ValueKey('settings-storage'));
+    for (final width in [390.0, 699.0, 700.0, 1100.0]) {
+      tester.view.physicalSize = Size(width, 800);
+      await tester.pumpAndSettle();
+      final bounds = tester.getRect(content);
+      final appearance = tester.getRect(_themeSelector);
+      final crossfade = tester.getRect(crossfadeCard);
+      final storageCard = tester.getRect(storage);
+      expect(bounds.center.dx, closeTo(width / 2, .01));
+      expect(bounds.width, width > 720 ? 720 : width);
+      expect(storageCard.left, appearance.left);
+      if (width < 700) {
+        expect(crossfade.left, appearance.left);
+        expect(crossfade.top, greaterThan(appearance.bottom));
+        expect(crossfade.width, storageCard.width);
+      } else {
+        expect(crossfade.left - appearance.right, AppSpacing.l);
+        expect(crossfade.right, storageCard.right);
+      }
+      expect(storageCard.top, greaterThan(crossfade.bottom));
+      expect(tester.takeException(), isNull);
+    }
   });
 
   testWidgets('appearance follows the OS and remembers explicit choices', (

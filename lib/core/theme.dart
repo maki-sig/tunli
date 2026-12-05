@@ -82,6 +82,9 @@ class AppPalette extends ThemeExtension<AppPalette> {
   ButtonStyle get destructiveTextButtonStyle =>
       TextButton.styleFrom(foregroundColor: error);
 
+  ButtonStyle get destructiveIconButtonStyle =>
+      searchActionStyle.merge(IconButton.styleFrom(foregroundColor: error));
+
   ButtonStyle get searchActionStyle => ButtonStyle(
     backgroundColor: WidgetStatePropertyAll(background),
     side: WidgetStatePropertyAll(BorderSide(color: lineStrong)),

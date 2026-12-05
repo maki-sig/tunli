@@ -17,6 +17,8 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  static const _contentWidth = 720.0;
+
   Object? _storageSnapshot;
   Future<int>? _storage;
   int? _crossfadePreview;
@@ -27,147 +29,149 @@ class _SettingsPageState extends State<SettingsPage> {
     return ListenableBuilder(
       listenable: settings,
       builder: (context, _) {
-        final palette = context.palette;
-        return ListView(
-          padding: const EdgeInsets.all(AppSpacing.edge),
-          children: [
-            Semantics(
-              header: true,
-              child: const Text('Settings', style: pageTitle),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            Semantics(
-              header: true,
-              child: Text('Appearance', style: context.sectionText),
-            ),
-            const SizedBox(height: AppSpacing.s),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
-                child: SizedBox(
-                  width: double.infinity,
-                  child: Semantics(
-                    label: 'Theme',
-                    child: SegmentedButton<ThemeMode>(
-                      key: const ValueKey('settings-theme-mode'),
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: ThemeMode.system,
-                          label: Text('System'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.light,
-                          label: Text('Light'),
-                        ),
-                        ButtonSegment(
-                          value: ThemeMode.dark,
-                          label: Text('Dark'),
-                        ),
-                      ],
-                      selected: {settings.themeMode},
-                      onSelectionChanged: (selection) =>
-                          settings.setThemeMode(selection.single),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(height: AppSpacing.xl),
-            _playbackSection(context, settings),
-            if (settings.saveFailed) ...[
-              const SizedBox(height: AppSpacing.s),
-              Wrap(
-                spacing: AppSpacing.s,
-                crossAxisAlignment: WrapCrossAlignment.center,
+        final appearance = _appearanceSection(context, settings);
+        final crossfade = _crossfadeSection(context, settings);
+        return Center(
+          child: ConstrainedBox(
+            key: const ValueKey('settings-content'),
+            constraints: const BoxConstraints(maxWidth: _contentWidth),
+            child: LayoutBuilder(
+              builder: (context, constraints) => ListView(
+                padding: const EdgeInsets.all(AppSpacing.edge),
                 children: [
                   Semantics(
-                    liveRegion: true,
-                    child: Text(
-                      'Settings could not be saved.',
-                      style: context.metaText.copyWith(color: palette.error),
+                    header: true,
+                    child: const Text('Settings', style: pageTitle),
+                  ),
+                  const SizedBox(height: AppSpacing.xl),
+                  if (constraints.maxWidth >= 700)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: appearance),
+                        const SizedBox(width: AppSpacing.l),
+                        Expanded(child: crossfade),
+                      ],
+                    )
+                  else ...[
+                    appearance,
+                    const SizedBox(height: AppSpacing.xl),
+                    crossfade,
+                  ],
+                  if (settings.saveFailed) ...[
+                    const SizedBox(height: AppSpacing.s),
+                    Wrap(
+                      spacing: AppSpacing.s,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Semantics(
+                          liveRegion: true,
+                          child: Text(
+                            'Settings could not be saved.',
+                            style: context.metaText.copyWith(
+                              color: context.palette.error,
+                            ),
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: settings.retrySave,
+                          child: const Text('Try again'),
+                        ),
+                      ],
                     ),
-                  ),
-                  TextButton(
-                    onPressed: settings.retrySave,
-                    child: const Text('Try again'),
-                  ),
+                  ],
+                  const SizedBox(height: AppSpacing.xl),
+                  _storageSection(context),
                 ],
               ),
-            ],
-            const SizedBox(height: AppSpacing.xl),
-            _storageSection(context),
-          ],
+            ),
+          ),
         );
       },
     );
   }
 
-  Widget _playbackSection(BuildContext context, SettingsController settings) {
+  Widget _appearanceSection(
+    BuildContext context,
+    SettingsController settings,
+  ) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Semantics(
+        header: true,
+        child: Text('Appearance', style: context.sectionText),
+      ),
+      const SizedBox(height: AppSpacing.s),
+      Semantics(
+        label: 'Theme',
+        child: SegmentedButton<ThemeMode>(
+          key: const ValueKey('settings-theme-mode'),
+          showSelectedIcon: false,
+          segments: const [
+            ButtonSegment(value: ThemeMode.system, label: Text('System')),
+            ButtonSegment(value: ThemeMode.light, label: Text('Light')),
+            ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
+          ],
+          selected: {settings.themeMode},
+          onSelectionChanged: (selection) =>
+              settings.setThemeMode(selection.single),
+        ),
+      ),
+    ],
+  );
+
+  Widget _crossfadeSection(BuildContext context, SettingsController settings) {
     final seconds = _crossfadePreview ?? settings.crossfadeSeconds;
     final max = AppSettings.maxCrossfadeSeconds;
     String label(int value) => value == 0 ? 'Off' : '${value}s';
 
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 440),
-        child: Column(
+    return Column(
+      children: [
+        Row(
           children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Semantics(
-                    header: true,
-                    child: Text(
-                      'Crossfade duration',
-                      style: context.sectionText,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.s),
-                Text(
-                  label(seconds),
-                  style: context.metaText.copyWith(
-                    fontFeatures: tabularFigures,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.s),
-            SizedBox(
-              width: double.infinity,
-              child: Card(
-                margin: EdgeInsets.zero,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.l,
-                    vertical: AppSpacing.s,
-                  ),
-                  child: Semantics(
-                    label: 'Crossfade duration',
-                    child: Slider(
-                      key: const ValueKey('settings-crossfade'),
-                      value: seconds.toDouble(),
-                      max: max.toDouble(),
-                      divisions: max,
-                      semanticFormatterCallback: (value) =>
-                          label(value.round()),
-                      onChanged: (value) =>
-                          setState(() => _crossfadePreview = value.round()),
-                      onChangeEnd: (value) {
-                        setState(() => _crossfadePreview = null);
-                        settings.setCrossfadeSeconds(value.round());
-                      },
-                    ),
-                  ),
-                ),
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text('Crossfade duration', style: context.sectionText),
               ),
+            ),
+            const SizedBox(width: AppSpacing.s),
+            Text(
+              label(seconds),
+              style: context.metaText.copyWith(fontFeatures: tabularFigures),
             ),
           ],
         ),
-      ),
+        const SizedBox(height: AppSpacing.s),
+        SizedBox(
+          width: double.infinity,
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.l,
+                vertical: AppSpacing.s,
+              ),
+              child: Semantics(
+                label: 'Crossfade duration',
+                child: Slider(
+                  key: const ValueKey('settings-crossfade'),
+                  value: seconds.toDouble(),
+                  max: max.toDouble(),
+                  divisions: max,
+                  semanticFormatterCallback: (value) => label(value.round()),
+                  onChanged: (value) =>
+                      setState(() => _crossfadePreview = value.round()),
+                  onChangeEnd: (value) {
+                    setState(() => _crossfadePreview = null);
+                    settings.setCrossfadeSeconds(value.round());
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -230,41 +234,38 @@ class _SettingsPageState extends State<SettingsPage> {
               child: Text('Storage', style: context.sectionText),
             ),
             const SizedBox(height: AppSpacing.s),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 440),
-              child: SizedBox(
-                width: double.infinity,
-                child: Card(
-                  key: const ValueKey('settings-storage'),
-                  margin: EdgeInsets.zero,
-                  child: Padding(
-                    padding: const EdgeInsets.all(AppSpacing.l),
-                    child: Wrap(
-                      alignment: WrapAlignment.spaceBetween,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: AppSpacing.m,
-                      children: [
-                        FutureBuilder<int>(
-                          future: _storage,
-                          builder: (context, snapshot) => Text(
-                            '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
-                            style: context.metaText.copyWith(
-                              fontFeatures: tabularFigures,
-                            ),
+            SizedBox(
+              width: double.infinity,
+              child: Card(
+                key: const ValueKey('settings-storage'),
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.l),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpacing.m,
+                    children: [
+                      FutureBuilder<int>(
+                        future: _storage,
+                        builder: (context, snapshot) => Text(
+                          '${countLabel(library.tracks.length, 'track')} · ${fileSizeLabel(snapshot.data ?? 0)}',
+                          style: context.metaText.copyWith(
+                            fontFeatures: tabularFigures,
                           ),
                         ),
-                        TextButton(
-                          onPressed:
-                              widget.storageBusy.value || library.tracks.isEmpty
-                              ? null
-                              : () => _removeAll(library),
-                          style: TextButton.styleFrom(
-                            foregroundColor: context.palette.muted,
-                          ),
-                          child: const Text('Remove all'),
+                      ),
+                      TextButton(
+                        onPressed:
+                            widget.storageBusy.value || library.tracks.isEmpty
+                            ? null
+                            : () => _removeAll(library),
+                        style: TextButton.styleFrom(
+                          foregroundColor: context.palette.muted,
                         ),
-                      ],
-                    ),
+                        child: const Text('Remove all'),
+                      ),
+                    ],
                   ),
                 ),
               ),

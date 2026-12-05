@@ -176,15 +176,23 @@ class PlaylistController extends ChangeNotifier {
     });
   }
 
-  Future<void> removeTrack(String id, String trackId) {
+  Future<void> removeTrack(String id, String trackId) =>
+      removePlaylistTracks(id, [trackId]);
+
+  Future<void> removePlaylistTracks(String id, Iterable<String> trackIds) {
     if (id == Playlist.favoritesId) return Future.value();
+    final requested = trackIds.toSet();
     return _serialize(() async {
       final playlist = _byId[id];
-      if (playlist == null || !playlist.trackIds.contains(trackId)) return;
+      if (playlist == null) return;
+      final remaining = playlist.trackIds
+          .where((id) => !requested.contains(id))
+          .toList();
+      if (remaining.length == playlist.trackCount) return;
       await _commit(
         _withUpdated(
           playlist.copyWith(
-            trackIds: playlist.trackIds.where((id) => id != trackId),
+            trackIds: remaining,
             updatedAt: DateTime.now().toUtc(),
           ),
         ),

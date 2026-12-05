@@ -14,6 +14,8 @@ import '../state/track_query.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/search_field.dart';
+import '../widgets/add_to_playlist_dialog.dart';
+import '../widgets/track_selection_bar.dart';
 import '../widgets/track_tile.dart';
 
 enum _SortAction { toggleDescending }
@@ -350,9 +352,10 @@ class _TracksPageState extends State<TracksPage> {
                             title: 'No tracks yet',
                             message: 'Import audio files to start listening.',
                             actions: [
-                              FilledButton(
+                              FilledButton.icon(
                                 onPressed: widget.openImport,
-                                child: const Text('Import music'),
+                                icon: const Icon(Icons.download_rounded),
+                                label: const Text('Import music'),
                               ),
                             ],
                           )
@@ -409,101 +412,49 @@ class _TracksPageState extends State<TracksPage> {
     );
   }
 
-  Widget _selectionBar(Set<String> selectedIds, LibraryController library) {
-    final palette = context.palette;
-    return AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 180),
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
-      transitionBuilder: (child, animation) => SizeTransition(
-        sizeFactor: animation,
-        alignment: Alignment.bottomCenter,
-        child: child,
-      ),
-      child: selectedIds.isEmpty && !_removing
-          ? const SizedBox.shrink()
-          : Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.m,
-                AppSpacing.xs,
-                AppSpacing.m,
-                AppSpacing.s,
-              ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 720),
-                  child: Material(
-                    key: const ValueKey('tracks-selection-bar'),
-                    color: palette.raised,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: AppRadius.standard,
-                      side: BorderSide(color: palette.lineStrong),
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_removing) const LinearProgressIndicator(),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(minHeight: 58),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: AppSpacing.m,
-                              vertical: AppSpacing.xs,
-                            ),
-                            child: Center(
-                              child: OverflowBar(
-                                alignment: MainAxisAlignment.spaceBetween,
-                                overflowAlignment: OverflowBarAlignment.end,
-                                spacing: AppSpacing.s,
-                                overflowSpacing: AppSpacing.xs,
-                                children: [
-                                  Text(
-                                    _removing
-                                        ? 'Removing…'
-                                        : '${countLabel(selectedIds.length, 'song')} selected',
-                                    style: context.metaText.copyWith(
-                                      fontFeatures: tabularFigures,
-                                    ),
-                                  ),
-                                  Wrap(
-                                    spacing: AppSpacing.s,
-                                    runSpacing: AppSpacing.xs,
-                                    children: [
-                                      OutlinedButton(
-                                        key: const ValueKey(
-                                          'tracks-selection-cancel',
-                                        ),
-                                        onPressed: _removing
-                                            ? null
-                                            : _cancelSelection,
-                                        child: const Text('Cancel'),
-                                      ),
-                                      FilledButton(
-                                        key: const ValueKey(
-                                          'tracks-selection-remove',
-                                        ),
-                                        onPressed: _removing
-                                            ? null
-                                            : () => _removeSelected(library),
-                                        child: const Text('Remove'),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
+  Future<void> _addSelected(Set<String> ids) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final added = await openAddToPlaylistDialog(
+      context,
+      playlists: AppScope.of(context).playlists,
+      trackIds: ids,
     );
+    if (!messenger.mounted || added == null || added.playlists.isEmpty) return;
+    final songs = countLabel(added.tracksAdded, 'song');
+    final target = added.playlists.length == 1
+        ? added.playlists.single
+        : '${added.playlists.length} playlists';
+    messenger.showSnackBar(SnackBar(content: Text('Added $songs to $target')));
   }
+
+  Widget _selectionBar(Set<String> selectedIds, LibraryController library) =>
+      TrackSelectionBar(
+        barKey: const ValueKey('tracks-selection-bar'),
+        count: selectedIds.length,
+        busy: _removing,
+        actions: [
+          IconButton(
+            key: const ValueKey('tracks-selection-cancel'),
+            tooltip: 'Cancel selection',
+            style: context.palette.searchActionStyle,
+            onPressed: _removing ? null : _cancelSelection,
+            icon: const Icon(Icons.close_rounded, size: 18),
+          ),
+          IconButton(
+            key: const ValueKey('tracks-selection-remove'),
+            tooltip: 'Remove from library',
+            style: context.palette.destructiveIconButtonStyle,
+            onPressed: _removing ? null : () => _removeSelected(library),
+            icon: const Icon(Icons.delete_outline_rounded, size: 18),
+          ),
+          OutlinedButton.icon(
+            key: const ValueKey('tracks-selection-add-to-playlist'),
+            onPressed: _removing || selectedIds.isEmpty
+                ? null
+                : () => _addSelected(selectedIds),
+            icon: const Icon(Icons.playlist_add_rounded, size: 18),
+            label: const Text('Add to playlist'),
+          ),
+        ],
+      );
 }
