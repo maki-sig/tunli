@@ -28,6 +28,7 @@ import 'package:tunli/data/youtube_downloader.dart';
 import 'package:tunli/models/player_snapshot.dart';
 import 'package:tunli/models/playlist.dart';
 import 'package:tunli/models/track.dart';
+import 'package:tunli/playback/equalizer.dart';
 import 'package:tunli/playback/player_controller.dart';
 import 'package:tunli/screens/edit_playlist_page.dart';
 import 'package:tunli/screens/edit_track_details_page.dart';
@@ -281,6 +282,11 @@ class _DelayedSeekEngine extends FakeAudioEngine {
   }
 }
 
+class _EqualizerAudioEngine extends FakeAudioEngine {
+  @override
+  final equalizer = const AndroidEqualizer('full-player-test');
+}
+
 class _DelayedSourceEngine extends FakeAudioEngine {
   final ready = Completer<void>();
 
@@ -422,11 +428,17 @@ Future<void> _selectTrackAction(
   await tester.pumpAndSettle();
 }
 
-void _expectPopupIcon(WidgetTester tester, String label, IconData icon) {
+void _expectPopupIcon(
+  WidgetTester tester,
+  String label,
+  IconData icon, {
+  Color? color,
+}) {
   final item = find.widgetWithText(PopupActionLabel, label);
   expect(item, findsOneWidget);
   final glyph = find.descendant(of: item, matching: find.byIcon(icon));
   expect(tester.widget<Icon>(glyph).size, 18);
+  expect(tester.widget<Icon>(glyph).color, color);
   expect(
     tester.getRect(glyph).right,
     lessThan(
@@ -1389,6 +1401,75 @@ void main() {
     expect(menu, findsNothing);
   });
 
+  testWidgets('full-player equalizer reflects saved and updated settings', (
+    tester,
+  ) async {
+    const channel = MethodChannel('xyz.luan/audioplayers');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    var enabled = true;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'setEqualizerEnabled') {
+        enabled = call.arguments['enabled'] as bool;
+      } else {
+        expect(call.method, 'getEqualizer');
+      }
+      return {
+        'enabled': enabled,
+        'preset': null,
+        'presets': <String>[],
+        'minLevel': -1500,
+        'maxLevel': 1500,
+        'bands': <Object>[],
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final semantics = tester.ensureSemantics();
+    try {
+      await _pumpApp(tester, [a], audioEngine: _EqualizerAudioEngine());
+      await tester.tap(find.text(a.title));
+      await tester.pumpAndSettle();
+      await _openPlayer(tester, a.title);
+
+      final equalizer = find.byKey(const ValueKey('full-player-equalizer'));
+      final button = find.descendant(
+        of: equalizer,
+        matching: find.byType(OutlinedButton),
+      );
+      void expectEqualizerState(bool active) {
+        final tooltip = active ? 'Equalizer on' : 'Equalizer';
+        final palette = tester.element(button).palette;
+        expect(_playerActionWithTooltip(tooltip), findsOneWidget);
+        expect(
+          tester.widget<OutlinedButton>(button).style!.side!.resolve({})!.color,
+          active ? palette.primary : palette.lineStrong,
+        );
+        expect(
+          tester.getSemantics(button),
+          isSemantics(
+            label: tooltip,
+            isButton: true,
+            hasTapAction: true,
+            hasToggledState: true,
+            isToggled: active,
+          ),
+        );
+      }
+
+      expectEqualizerState(true);
+      for (final value in [false, true]) {
+        await tester.tap(equalizer);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Enable equalizer'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Close equalizer'));
+        await tester.pumpAndSettle();
+        expectEqualizerState(value);
+      }
+    } finally {
+      semantics.dispose();
+    }
+  });
+
   testWidgets(
     'full-player actions share the current track and open equalizer',
     (tester) async {
@@ -1412,6 +1493,19 @@ void main() {
       expect(find.byKey(const ValueKey('full-player-share')), findsNothing);
       final speed = find.byKey(const ValueKey('full-player-speed'));
       final equalizer = find.byKey(const ValueKey('full-player-equalizer'));
+      final actions = [
+        speed,
+        equalizer,
+        find.byKey(const ValueKey('full-player-lyrics')),
+        _playerActionWithTooltip('Shuffle off'),
+        _playerActionWithTooltip('Repeat off'),
+        more,
+      ];
+      final positions = actions.map(tester.getCenter).toList();
+      for (var i = 1; i < positions.length; i++) {
+        expect(positions[i].dy, positions.first.dy);
+        expect(positions[i].dx, greaterThan(positions[i - 1].dx));
+      }
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       for (final (action, tooltip) in [
@@ -1440,7 +1534,7 @@ void main() {
             label: tooltip,
             isButton: true,
             hasTapAction: true,
-            hasToggledState: false,
+            hasToggledState: action == equalizer,
           ),
         );
         expect(find.semantics.byLabel(tooltip), findsOne);
@@ -2619,6 +2713,13 @@ void main() {
       );
       await tester.tap(add);
       await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Close playlist picker'));
+      await tester.pumpAndSettle();
+      final tracksBar = find.byKey(const ValueKey('tracks-selection-bar'));
+      expect(tracksBar, findsOneWidget);
+      expect(find.text('2 selected'), findsOneWidget);
+      await tester.tap(add);
+      await tester.pumpAndSettle();
       final partial = find.byKey(ValueKey('add-to-playlist-${target.id}'));
       final complete = find.byKey(ValueKey('add-to-playlist-${other.id}'));
       expect(tester.widget<CheckboxListTile>(partial).value, isFalse);
@@ -2630,6 +2731,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(app.playlists.byId(target.id)!.trackIds, [a.id, b.id]);
       expect(find.text('Added 1 song to Batch mix'), findsOneWidget);
+      expect(tracksBar, findsNothing);
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
 
@@ -2694,6 +2796,10 @@ void main() {
       await tester.tap(find.widgetWithText(TextButton, 'Remove'));
       await tester.pumpAndSettle();
       expect(app.playlists.byId(target.id)!.trackIds, isEmpty);
+      expect(
+        find.byKey(const ValueKey('playlist-selection-bar')),
+        findsNothing,
+      );
       expect(app.playlists.byId(other.id)!.trackIds, [a.id, b.id]);
       expect(app.library.tracks.map((track) => track.id), [a.id, b.id]);
     },
@@ -2923,10 +3029,15 @@ void main() {
       ('Add to queue', Icons.add_to_queue_rounded),
       ('Unfavorite', Icons.favorite_border_rounded),
       ('Edit', Icons.edit_outlined),
-      ('Remove from library', Icons.remove_circle_outline_rounded),
     ]) {
       _expectPopupIcon(tester, label, icon);
     }
+    _expectPopupIcon(
+      tester,
+      'Remove from library',
+      Icons.delete_outline_rounded,
+      color: tester.element(find.text('Remove from library')).palette.error,
+    );
 
     await tester.tap(find.text('Play'));
     await tester.pumpAndSettle();
@@ -3718,7 +3829,15 @@ void main() {
       await tester.tap(find.byKey(ValueKey('playlist-row-${first.id}')));
       await tester.pumpAndSettle();
       expect(find.widgetWithText(TrackTile, a.title), findsOneWidget);
-      await _selectTrackAction(tester, a.title, 'Remove from playlist');
+      await tester.tap(find.byTooltip('Options for ${a.title}'));
+      await tester.pumpAndSettle();
+      _expectPopupIcon(
+        tester,
+        'Remove from playlist',
+        Icons.remove_circle_outline_rounded,
+      );
+      await tester.tap(find.text('Remove from playlist'));
+      await tester.pumpAndSettle();
       expect(find.text('This playlist is empty'), findsOneWidget);
       expect(app.playlists.byId(first.id)?.trackIds, isEmpty);
       expect(app.library.byId(a.id), a);
@@ -5263,7 +5382,7 @@ void main() {
         moreOrLessEquals(compact ? 14.0 : 16.0),
       );
       final actions = [
-        for (final action in ['lyrics', 'equalizer', 'speed'])
+        for (final action in ['speed', 'equalizer', 'lyrics'])
           find.byKey(ValueKey('full-player-$action')),
         for (final mode in ['Shuffle off', 'Repeat off'])
           _playerActionWithTooltip(mode),
@@ -5636,7 +5755,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(store.crossfadeSeconds, 5);
     expect(app.player.crossfadeDuration, const Duration(seconds: 5));
-    await tester.tapAt(Offset(track.right - 2, track.center.dy));
+    await Scrollable.ensureVisible(tester.element(slider), alignment: 0.5);
+    await tester.pumpAndSettle();
+    final settledTrack = tester.getRect(slider);
+    await tester.tapAt(Offset(settledTrack.right - 2, settledTrack.center.dy));
     await tester.pumpAndSettle();
     expect(store.crossfadeSeconds, 12);
   });
@@ -5678,6 +5800,96 @@ void main() {
       expect(storageCard.top, greaterThan(crossfade.bottom));
       expect(tester.takeException(), isNull);
     }
+  });
+
+  testWidgets('About keeps credits when the installed version is unavailable', (
+    tester,
+  ) async {
+    await _pumpApp(tester, []);
+    await _nav(tester, 'Settings');
+    final credits = find.text('Developed by HelloKinaban');
+    await tester.scrollUntilVisible(credits, 160);
+    await tester.pumpAndSettle();
+
+    expect(credits, findsOneWidget);
+    expect(find.textContaining(RegExp(r'^Tunli [0-9]')), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('About shows the installed version and opens service websites', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 640);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const packageInfo = MethodChannel('dev.fluttercommunity.plus/package_info');
+    const browser = MethodChannel('plugins.flutter.io/url_launcher');
+    messenger.setMockMethodCallHandler(packageInfo, (call) async {
+      expect(call.method, 'getAll');
+      return {'version': '2.3.4'};
+    });
+    final opened = <String>[];
+    messenger.setMockMethodCallHandler(browser, (call) async {
+      expect(call.method, 'launch');
+      expect(call.arguments['useWebView'], isFalse);
+      expect(call.arguments['useSafariVC'], isFalse);
+      opened.add(call.arguments['url'] as String);
+      return opened.length == 1;
+    });
+    addTearDown(() {
+      messenger.setMockMethodCallHandler(packageInfo, null);
+      messenger.setMockMethodCallHandler(browser, null);
+    });
+
+    await _pumpApp(tester, []);
+    await _nav(tester, 'Settings');
+    final lyrics = find.text('https://lrclib.net/');
+    final audio = find.text('https://ytmp3.ge/');
+    await tester.scrollUntilVisible(lyrics, 150);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Tunli 2.3.4'), findsOneWidget);
+    expect(find.text('Developed by HelloKinaban'), findsOneWidget);
+    expect(find.text('Third-party services'), findsOneWidget);
+    expect(find.textContaining('offline music player'), findsOneWidget);
+    expect(find.text('Searches for plain and synced lyrics.'), findsOneWidget);
+    expect(
+      find.text('Converts YouTube links to audio for import.'),
+      findsOneWidget,
+    );
+    for (final url in [lyrics, audio]) {
+      expect(
+        find.ancestor(
+          of: url,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is Semantics && widget.properties.link == true,
+          ),
+        ),
+        findsOneWidget,
+      );
+    }
+    await tester.tap(lyrics);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(audio);
+    await tester.tap(audio);
+    await tester.pumpAndSettle();
+
+    expect(opened, ['https://lrclib.net/', 'https://ytmp3.ge/']);
+    expect(find.text('Could not open the website.'), findsOneWidget);
+
+    tester.view.physicalSize = const Size(1100, 800);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(lyrics);
+    final aboutCard = find.ancestor(of: lyrics, matching: find.byType(Card));
+    final storageCard = find.byKey(const ValueKey('settings-storage'));
+    expect(tester.getRect(aboutCard).width, tester.getRect(storageCard).width);
+    expect(
+      tester.getTopLeft(aboutCard).dy,
+      greaterThan(tester.getBottomLeft(storageCard).dy),
+    );
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('appearance follows the OS and remembers explicit choices', (

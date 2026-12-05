@@ -11,12 +11,17 @@ import 'data/settings_store.dart';
 import 'playback/audio_engine.dart';
 import 'playback/media_audio_handler.dart';
 import 'playback/player_controller.dart';
+import 'screens/startup_screen.dart';
 import 'state/library_controller.dart';
 import 'state/playlist_controller.dart';
 import 'state/settings_controller.dart';
 
-Future<void> main() async {
+void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  runApp(const StartupScreen(initialize: _initializeApp));
+}
+
+Future<TunliApp> _initializeApp() async {
   final store = await FileLibraryStore.create();
   final settings = SettingsController(FileSettingsStore(store.directory));
   await settings.load();
@@ -60,13 +65,11 @@ Future<void> main() async {
       ),
     );
   }
-  runApp(
-    TunliApp(
-      library: library,
-      playlists: playlists,
-      player: player,
-      settings: settings,
-    ),
+  return TunliApp(
+    library: library,
+    playlists: playlists,
+    player: player,
+    settings: settings,
   );
 }
 

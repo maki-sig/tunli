@@ -488,15 +488,21 @@ class _PlaylistDetailState extends State<_PlaylistDetail>
     );
     if (!mounted || confirmed != true) return;
     setState(() => _removing = true);
+    var removed = false;
     try {
       await playlists.removePlaylistTracks(id, ids);
-      if (mounted) _selectedIds.clear();
+      removed = true;
     } catch (_) {
       playlists.reportWarning(
         'The selected songs could not be removed from the playlist.',
       );
     } finally {
-      if (mounted) setState(() => _removing = false);
+      if (mounted) {
+        setState(() {
+          _removing = false;
+          if (removed) _selectedIds.clear();
+        });
+      }
     }
   }
 

@@ -46,6 +46,8 @@ dependencies:
   cupertino_icons: ^1.0.8
   share_plus: ^13.3.1
   url_launcher_windows: ^3.1.6
+  package_info_plus: ^10.2.2
+  url_launcher: 6.3.3
 
 dependency_overrides:
   # Android's backend exposes the active MediaPlayer equalizer session.
@@ -73,6 +75,8 @@ flutter:
   # included with your application, so that you can use the icons in
   # the material Icons class.
   uses-material-design: true
+  assets:
+    - assets/tunli_logo.png
 
   # To add assets to your application, add an assets section, like this:
   # assets:

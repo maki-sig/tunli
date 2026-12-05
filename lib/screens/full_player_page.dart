@@ -372,6 +372,42 @@ enum _MoreAction { addToPlaylist, edit, loop, share }
 
 class _PlayerBodyState extends State<_PlayerBody> {
   late bool _lyricsOpened = widget.lyrics.showLyrics;
+  bool _equalizerEnabled = false;
+  int _equalizerRead = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_refreshEqualizerState());
+  }
+
+  @override
+  void didUpdateWidget(_PlayerBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.player != widget.player) {
+      _equalizerEnabled = false;
+      unawaited(_refreshEqualizerState());
+    }
+  }
+
+  Future<void> _refreshEqualizerState() async {
+    final read = ++_equalizerRead;
+    try {
+      final settings = await widget.player.engine.equalizer?.read();
+      if (!mounted || read != _equalizerRead) return;
+      final enabled = settings?.enabled ?? false;
+      if (_equalizerEnabled != enabled) {
+        setState(() => _equalizerEnabled = enabled);
+      }
+    } catch (_) {
+      // Keep the last known state if the audio session cannot be read.
+    }
+  }
+
+  Future<void> _showEqualizer(BuildContext context) async {
+    await openEqualizerSheet(context, widget.player.engine.equalizer);
+    if (mounted) await _refreshEqualizerState();
+  }
 
   bool get _showLyrics => widget.lyrics.showLyrics;
   Future<void> _showMore(BuildContext anchor) async {
@@ -538,6 +574,22 @@ class _PlayerBodyState extends State<_PlayerBody> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 _PlayerAction(
+                  key: const ValueKey('full-player-speed'),
+                  icon: Icons.speed_rounded,
+                  tooltip:
+                      'Playback speed, ${formatPlaybackSpeed(player.speed)}',
+                  active: player.speed != 1.0,
+                  onPressed: (context) =>
+                      openPlaybackSpeedSheet(context, player),
+                ),
+                _PlayerAction(
+                  key: const ValueKey('full-player-equalizer'),
+                  icon: Icons.equalizer_rounded,
+                  tooltip: _equalizerEnabled ? 'Equalizer on' : 'Equalizer',
+                  toggled: _equalizerEnabled,
+                  onPressed: _showEqualizer,
+                ),
+                _PlayerAction(
                   key: const ValueKey('full-player-lyrics'),
                   icon: Icons.lyrics_rounded,
                   tooltip: _showLyrics ? 'Hide lyrics' : 'Lyrics',
@@ -546,22 +598,6 @@ class _PlayerBodyState extends State<_PlayerBody> {
                     widget.lyrics.showLyrics = !_showLyrics;
                     _lyricsOpened = true;
                   }),
-                ),
-                _PlayerAction(
-                  key: const ValueKey('full-player-equalizer'),
-                  icon: Icons.equalizer_rounded,
-                  tooltip: 'Equalizer',
-                  onPressed: (context) =>
-                      openEqualizerSheet(context, player.engine.equalizer),
-                ),
-                _PlayerAction(
-                  key: const ValueKey('full-player-speed'),
-                  icon: Icons.speed_rounded,
-                  tooltip:
-                      'Playback speed, ${formatPlaybackSpeed(player.speed)}',
-                  active: player.speed != 1.0,
-                  onPressed: (context) =>
-                      openPlaybackSpeedSheet(context, player),
                 ),
                 _PlayerAction(
                   icon: Icons.shuffle_rounded,

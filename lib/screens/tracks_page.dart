@@ -134,15 +134,21 @@ class _TracksPageState extends State<TracksPage> {
     if (ids.isEmpty) return;
 
     setState(() => _removing = true);
+    var removed = false;
     try {
       await library.removeMany(ids);
-      if (mounted) setState(_selectedIds.clear);
+      removed = true;
     } catch (_) {
       if (mounted) {
         library.reportWarning('The selected songs could not be removed.');
       }
     } finally {
-      if (mounted) setState(() => _removing = false);
+      if (mounted) {
+        setState(() {
+          _removing = false;
+          if (removed) _selectedIds.clear();
+        });
+      }
     }
   }
 
@@ -419,7 +425,9 @@ class _TracksPageState extends State<TracksPage> {
       playlists: AppScope.of(context).playlists,
       trackIds: ids,
     );
-    if (!messenger.mounted || added == null || added.playlists.isEmpty) return;
+    if (!mounted || added == null || added.playlists.isEmpty) return;
+    setState(_selectedIds.clear);
+    if (!messenger.mounted) return;
     final songs = countLabel(added.tracksAdded, 'song');
     final target = added.playlists.length == 1
         ? added.playlists.single

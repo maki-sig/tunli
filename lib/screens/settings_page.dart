@@ -1,4 +1,7 @@
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:package_info_plus/package_info_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/app_scope.dart';
 import '../core/formatters.dart';
@@ -22,6 +25,7 @@ class _SettingsPageState extends State<SettingsPage> {
   Object? _storageSnapshot;
   Future<int>? _storage;
   int? _crossfadePreview;
+  late final _packageInfo = PackageInfo.fromPlatform();
 
   @override
   Widget build(BuildContext context) {
@@ -82,6 +86,8 @@ class _SettingsPageState extends State<SettingsPage> {
                   ],
                   const SizedBox(height: AppSpacing.xl),
                   _storageSection(context),
+                  const SizedBox(height: AppSpacing.xl),
+                  _aboutSection(context),
                 ],
               ),
             ),
@@ -215,6 +221,131 @@ class _SettingsPageState extends State<SettingsPage> {
     } finally {
       if (mounted) widget.storageBusy.value = false;
     }
+  }
+
+  Future<void> _openServiceWebsite(Uri website) async {
+    try {
+      if (await launchUrl(website, mode: LaunchMode.externalApplication)) {
+        return;
+      }
+    } on PlatformException catch (_) {
+      // The platform could not open the browser.
+    } on MissingPluginException catch (_) {
+      // URL launching is unavailable on this platform.
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Could not open the website.')),
+    );
+  }
+
+  Widget _aboutSection(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          header: true,
+          child: Text('About', style: context.sectionText),
+        ),
+        const SizedBox(height: AppSpacing.s),
+        SizedBox(
+          width: double.infinity,
+          child: Card(
+            margin: EdgeInsets.zero,
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.l),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FutureBuilder<PackageInfo>(
+                    future: _packageInfo,
+                    builder: (context, snapshot) {
+                      final version = snapshot.data?.version.trim();
+                      if (version == null || version.isEmpty) {
+                        return const SizedBox.shrink();
+                      }
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: AppSpacing.s),
+                        child: Text('Tunli $version', style: context.metaText),
+                      );
+                    },
+                  ),
+                  Text(
+                    'Tunli is an offline music player for your personal collection. '
+                    'Import audio files, organize tracks into playlists, and follow '
+                    'along with synced lyrics.',
+                    style: context.metaText,
+                  ),
+                  const SizedBox(height: AppSpacing.s),
+
+                  Text('Developed by HelloKinaban', style: context.metaText),
+                  const SizedBox(height: AppSpacing.l),
+                  Semantics(
+                    header: true,
+                    child: Text(
+                      'Third-party services',
+                      style: context.metaText,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.s),
+                  _serviceCredit(
+                    context,
+                    name: 'LRCLIB',
+                    description: 'Searches for plain and synced lyrics.',
+                    url: 'https://lrclib.net/',
+                  ),
+                  const SizedBox(height: AppSpacing.s),
+                  _serviceCredit(
+                    context,
+                    name: 'YTMP3',
+                    description: 'Converts YouTube links to audio for import.',
+                    url: 'https://ytmp3.ge/',
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _serviceCredit(
+    BuildContext context, {
+    required String name,
+    required String description,
+    required String url,
+  }) {
+    void open() => _openServiceWebsite(Uri.parse(url));
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          name,
+          style: context.metaText.copyWith(fontWeight: FontWeight.w600),
+        ),
+        Text(description, style: context.metaText),
+        Semantics(
+          link: true,
+          onTap: open,
+          child: InkWell(
+            onTap: open,
+            excludeFromSemantics: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.s),
+              child: Text(
+                url,
+                style: context.metaText.copyWith(
+                  color: context.palette.primary,
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   Widget _storageSection(BuildContext context) {

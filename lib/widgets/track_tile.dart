@@ -240,8 +240,17 @@ class _TrackTileState extends State<TrackTile> {
                               PopupMenuItem(
                                 value: _TrackAction.remove,
                                 child: PopupActionLabel(
-                                  icon: Icons.remove_circle_outline_rounded,
+                                  icon:
+                                      widget.removeLabel ==
+                                          'Remove from playlist'
+                                      ? Icons.remove_circle_outline_rounded
+                                      : Icons.delete_outline_rounded,
                                   label: widget.removeLabel,
+                                  iconColor:
+                                      widget.removeLabel ==
+                                          'Remove from playlist'
+                                      ? null
+                                      : context.palette.error,
                                 ),
                               ),
                           ],
