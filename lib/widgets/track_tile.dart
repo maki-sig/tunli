@@ -6,6 +6,7 @@ import '../core/theme.dart';
 import '../models/track.dart';
 import '../screens/edit_track_details_page.dart';
 import 'artwork.dart';
+import 'fade_popup_menu.dart';
 import 'playing_indicator.dart';
 import 'popup_action_label.dart';
 
@@ -40,7 +41,7 @@ class TrackTile extends StatefulWidget {
 }
 
 class _TrackTileState extends State<TrackTile> {
-  final _menu = GlobalKey<PopupMenuButtonState<_TrackAction>>();
+  final _menu = GlobalKey<FadePopupMenuButtonState<_TrackAction>>();
 
   Future<void> _select(_TrackAction action) async {
     final scope = AppScope.of(context);
@@ -186,7 +187,7 @@ class _TrackTileState extends State<TrackTile> {
                           ),
                         )
                       else
-                        PopupMenuButton<_TrackAction>(
+                        FadePopupMenuButton<_TrackAction>(
                           key: _menu,
                           tooltip: 'Options for ${track.title}',
                           icon: const Icon(Icons.more_vert, size: 20),
@@ -194,8 +195,6 @@ class _TrackTileState extends State<TrackTile> {
                             foregroundColor:
                                 context.palette.mutedButtonForeground,
                           ),
-                          padding: EdgeInsets.zero,
-                          popUpAnimationStyle: modalAnimation(context),
                           onSelected: _select,
                           itemBuilder: (context) => [
                             const PopupMenuItem(

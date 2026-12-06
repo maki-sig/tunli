@@ -12,6 +12,7 @@ import '../models/track_group.dart';
 import '../state/library_controller.dart';
 import '../state/track_query.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/fade_popup_menu.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/search_field.dart';
 import '../widgets/add_to_playlist_dialog.dart';
@@ -304,13 +305,11 @@ class _TracksPageState extends State<TracksPage> {
                           },
                         ),
                         const SizedBox(width: AppSpacing.xs),
-                        PopupMenuButton<Object>(
+                        FadePopupMenuButton<Object>(
                           key: const ValueKey('tracks-sort'),
                           tooltip: 'Sort tracks',
                           icon: const Icon(Icons.sort_rounded, size: 21),
                           style: context.palette.searchActionStyle,
-                          padding: EdgeInsets.zero,
-                          popUpAnimationStyle: modalAnimation(context),
                           onSelected: (choice) => _setFilter(switch (choice) {
                             final TrackSort sort => _filter.copyWith(
                               sort: sort,

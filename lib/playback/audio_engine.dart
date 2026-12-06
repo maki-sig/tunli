@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:audio_session/audio_session.dart' show AudioSession;
 import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, listEquals;
 
 import 'equalizer.dart';
 
@@ -39,10 +41,13 @@ class AudioPlayersEngine extends AudioEngine {
   late _EnginePlayer _active;
   _EnginePlayer? _incoming;
   final AudioSession? _androidAudioSession;
-  @override
-  late final EqualizerControl? equalizer = Platform.isAndroid
-      ? AndroidEqualizer.follow(() => _active.player.playerId)
+  late final CachedEqualizer? _equalizer =
+      defaultTargetPlatform == TargetPlatform.android
+      ? CachedEqualizer(AndroidEqualizer.follow(() => _active.player.playerId))
       : null;
+
+  @override
+  EqualizerControl? get equalizer => _equalizer;
 
   final _positions = StreamController<Duration>.broadcast(sync: true);
   final _durations = StreamController<Duration>.broadcast(sync: true);
@@ -128,7 +133,12 @@ class AudioPlayersEngine extends AudioEngine {
   }
 
   @override
-  Future<void> setSource(String filePath) => _load(_active, filePath);
+  Future<void> setSource(String filePath) async {
+    final slot = _active;
+    await _load(slot, filePath);
+    slot.freshSource = true;
+  }
+
   @override
   Future<Duration?> sourceDuration() => _active.player.getDuration();
 
@@ -142,7 +152,28 @@ class AudioPlayersEngine extends AudioEngine {
       }
       _hasAudioFocus = true;
     }
-    await _active.player.resume();
+    final active = _active;
+    final control = _equalizer;
+    final settings = active.freshSource && control != null
+        ? control.lastKnown ?? await _readEqualizer(control)
+        : null;
+    if (settings != null && settings.enabled) {
+      active.mutedForEqualizer = true;
+      try {
+        await active.player.setVolume(0);
+        await _applyEqualizer(
+          AndroidEqualizer(active.player.playerId),
+          settings,
+        );
+        await active.player.resume();
+      } finally {
+        active.mutedForEqualizer = false;
+        await active.player.setVolume(_volume);
+      }
+    } else {
+      await active.player.resume();
+    }
+    active.freshSource = false;
     await _incoming?.player.resume();
   }
 
@@ -170,7 +201,7 @@ class AudioPlayersEngine extends AudioEngine {
   @override
   Future<void> setVolume(double volume) async {
     _volume = volume;
-    await _active.player.setVolume(volume);
+    if (!_active.mutedForEqualizer) await _active.player.setVolume(volume);
   }
 
   @override
@@ -194,8 +225,9 @@ class AudioPlayersEngine extends AudioEngine {
       await player.setVolume(0);
       await _load(incoming, filePath);
 
-      if (equalizer case final equalizer?) {
-        await _copyEqualizer(equalizer, AndroidEqualizer(player.playerId));
+      if (_equalizer case final control?) {
+        final settings = await _readEqualizer(control) ?? control.lastKnown;
+        await _applyEqualizer(AndroidEqualizer(player.playerId), settings);
       }
       await player.resume();
       if (rate != 1.0) await player.setPlaybackRate(rate);
@@ -207,22 +239,38 @@ class AudioPlayersEngine extends AudioEngine {
     return false;
   }
 
-  Future<void> _copyEqualizer(
-    EqualizerControl from,
-    EqualizerControl to,
-  ) async {
+  Future<EqualizerSettings?> _readEqualizer(EqualizerControl control) async {
     try {
-      final settings = await from.read();
-      if (settings == null || !settings.enabled) return;
-      await to.setEnabled(true);
-      if (settings.preset case final preset?) {
-        if (await to.setPreset(preset) != null) return;
-      }
-      for (final (index, band) in settings.bands.indexed) {
-        await to.setBand(index, band.level);
-      }
+      return await control.read();
     } catch (_) {
-      // Some output devices do not expose an equalizer for the second source.
+      return null;
+    }
+  }
+
+  Future<void> _applyEqualizer(
+    EqualizerControl target,
+    EqualizerSettings? settings,
+  ) async {
+    if (settings == null || !settings.enabled) return;
+    try {
+      final attached = await target.read();
+      if (attached == null) return;
+
+      // Android normally restores these settings during MediaPlayer preparation.
+      if (attached.preset != settings.preset ||
+          !listEquals(attached.bands, settings.bands)) {
+        final preset = settings.preset;
+        if (preset != null && attached.presets.contains(preset)) {
+          await target.setPreset(preset);
+        } else if (attached.bands.length == settings.bands.length) {
+          for (final (index, band) in settings.bands.indexed) {
+            await target.setBand(index, band.level);
+          }
+        }
+      }
+      if (!attached.enabled) await target.setEnabled(true);
+    } catch (_) {
+      // Some outputs do not support EQ. The player can still resume.
     }
   }
 
@@ -287,6 +335,7 @@ class AudioPlayersEngine extends AudioEngine {
       try {
         await cancelCrossfade();
       } finally {
+        _active.freshSource = false;
         await _active.player.release();
       }
     } finally {
@@ -327,6 +376,8 @@ class _EnginePlayer {
   final AudioPlayer player;
   final subscriptions = <StreamSubscription<dynamic>>[];
   bool configured = false;
+  bool freshSource = false;
+  bool mutedForEqualizer = false;
   bool failed = false;
 
   Future<void> dispose() async {

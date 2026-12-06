@@ -15,6 +15,7 @@ import '../widgets/add_to_playlist_dialog.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
 import '../widgets/equalizer_sheet.dart';
+import '../widgets/fade_popup_menu.dart';
 import '../widgets/lyrics_panel.dart';
 import '../widgets/playback_speed_sheet.dart';
 import '../widgets/player_timeline.dart';
@@ -413,14 +414,9 @@ class _PlayerBodyState extends State<_PlayerBody> {
   Future<void> _showMore(BuildContext anchor) async {
     final player = widget.player;
     final track = widget.track;
-    final overlay =
-        Navigator.of(anchor).overlay!.context.findRenderObject()! as RenderBox;
-    final button = anchor.findRenderObject()! as RenderBox;
-    final origin = button.localToGlobal(Offset.zero, ancestor: overlay);
-    final selected = await showMenu<_MoreAction>(
-      context: anchor,
-      position: RelativeRect.fromSize(origin & button.size, overlay.size),
-      popUpAnimationStyle: modalAnimation(anchor),
+    final selected = await showFadePopupMenu<_MoreAction>(
+      anchor: anchor,
+      placement: FadeMenuPlacement.aboveEnd,
       items: [
         for (final (action, key, icon, label) in [
           (
