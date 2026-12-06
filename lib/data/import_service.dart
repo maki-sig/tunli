@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:path/path.dart' as p;
 
 import '../core/constants.dart';
@@ -48,6 +49,9 @@ class ImportFile {
   String get extension => p.extension(name).toLowerCase().replaceFirst('.', '');
   String get fingerprint =>
       fingerprintOverride ?? '${name.toLowerCase()}:$size';
+
+  bool get canReadEmbeddedArt =>
+      !artCleared && !(fingerprintOverride?.startsWith('yt:') ?? false);
 
   Future<void> release() async {
     final staging = _staging;
@@ -159,8 +163,10 @@ class ImportService {
         Uint8List? thumbnail;
         try {
           thumbnail = (await downloader.thumbnail(info))?.bytes;
-        } catch (_) {
-          // The video ID seeds the cover if the thumbnail is unavailable.
+        } catch (error) {
+          if (kDebugMode) {
+            debugPrint('Could not load YouTube thumbnail: $error');
+          }
         }
         final cover = await generateYouTubeGradientCover(
           info.videoId,
@@ -251,12 +257,13 @@ class ImportService {
     try {
       audio = await store.copyAudio(item.path!, id, item.extension);
       final cover =
-          item.art ?? (item.artCleared ? null : await metadata.cover(audio));
+          item.art ??
+          (item.canReadEmbeddedArt ? await metadata.cover(audio) : null);
       if (cover != null) {
         try {
           art = await store.writeArt(cover.bytes, id, cover.extension);
-        } catch (_) {
-          // Cover art is optional even if its managed write fails.
+        } catch (error) {
+          if (kDebugMode) debugPrint('Could not save imported cover: $error');
         }
       }
       committed = await library.add(

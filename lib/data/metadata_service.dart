@@ -150,7 +150,7 @@ TrackMetadata _readTags((String, String, bool) input) {
       if (extension != null) return (bytes: bytes, extension: extension);
     }
   } catch (_) {
-    // The generated cover is used when embedded art cannot be read.
+    // Embedded artwork is optional.
   }
   return null;
 }

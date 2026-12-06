@@ -178,7 +178,12 @@ class QueueRow extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.xs),
               ],
-              Artwork(label: track.album, size: 28, path: track.artPath),
+              Artwork(
+                label: track.album,
+                seedKey: track.id,
+                size: 28,
+                path: track.artPath,
+              ),
               const SizedBox(width: AppSpacing.m),
               Expanded(
                 child: Column(

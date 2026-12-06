@@ -162,7 +162,7 @@ void main() {
   });
 
   test(
-    'YouTube stages metadata and art, then imports and dedupes by video ID',
+    'YouTube saves a thumbnail-derived gradient and dedupes by video ID',
     () async {
       final source = await writeTestWave(
         File(p.join(sandbox.path, 'fixture.wav')),
@@ -229,7 +229,7 @@ void main() {
   );
 
   test(
-    'YouTube stages a fallback cover and releases the file when discarded',
+    'YouTube stages a seeded fallback and releases the file when discarded',
     () async {
       final source = await writeTestWave(
         File(p.join(sandbox.path, 'fixture.wav')),
@@ -259,11 +259,42 @@ void main() {
       );
       expect(preparation, [null, closeTo(250 / 450, 0.001), 1.0]);
       expect(item.art?.extension, 'png');
-      expect(artworkExtension(item.art!.bytes), 'png');
+      expect(item.art?.bytes, await generateYouTubeGradientCover('example'));
       await item.release();
       expect(await downloader.target.parent.exists(), isFalse);
     },
   );
+
+  for (final corruptThumbnail in [false, true]) {
+    test(
+      'YouTube saves a seeded gradient when the thumbnail is ${corruptThumbnail ? 'corrupt' : 'missing'}',
+      () async {
+        final source = await writeTestWave(
+          File(p.join(sandbox.path, 'embedded.wav')),
+          title: 'With embedded artwork',
+        );
+        final downloader = _FakeYouTubeDownloader(
+          await source.readAsBytes(),
+          hasThumbnail: corruptThumbnail,
+          thumbnailBytes: Uint8List.sublistView(fixtureCover, 0, 8),
+        );
+        addTearDown(downloader.close);
+        importer = ImportService(library, downloader: downloader);
+        final item = await importer.downloadYouTube(_youtubeUrl);
+        addTearDown(item.release);
+        expect(item.status, ImportStatus.ready);
+        final expected = await generateYouTubeGradientCover('example');
+        expect(expected, isNotNull);
+        expect(item.art?.bytes, expected);
+        expect(await importer.metadata.cover(item.path!), isNotNull);
+
+        await importer.importOne(item);
+        expect(item.status, ImportStatus.done);
+        final saved = (await store.load()).single;
+        expect(await File(saved.artPath!).readAsBytes(), expected);
+      },
+    );
+  }
 
   for (final remove in [false, true]) {
     test(
@@ -278,8 +309,9 @@ void main() {
         importer = ImportService(library, downloader: downloader);
         final item = await importer.downloadYouTube(_youtubeUrl);
         addTearDown(item.release);
-        expect(item.art, isNotNull);
-        item.art = remove ? null : (bytes: fixtureCover, extension: 'png');
+        expect(item.art?.extension, 'png');
+        final replacement = await File('assets/tunli_logo.png').readAsBytes();
+        item.art = remove ? null : (bytes: replacement, extension: 'png');
         item.artCleared = remove;
         await importer.importOne(item);
         expect(item.status, ImportStatus.done);
@@ -288,7 +320,7 @@ void main() {
         if (remove) {
           expect(saved.artPath, isNull);
         } else {
-          expect(await File(saved.artPath!).readAsBytes(), fixtureCover);
+          expect(await File(saved.artPath!).readAsBytes(), replacement);
         }
       },
     );
@@ -426,12 +458,14 @@ class _FakeYouTubeDownloader extends YouTubeDownloader {
   _FakeYouTubeDownloader(
     this.bytes, {
     this.hasThumbnail = true,
+    this.thumbnailBytes,
     this.failDownload = false,
     this.wait = Duration.zero,
   });
 
   final List<int> bytes;
   final bool hasThumbnail;
+  final Uint8List? thumbnailBytes;
   final bool failDownload;
   late File target;
   final Duration wait;
@@ -481,5 +515,7 @@ class _FakeYouTubeDownloader extends YouTubeDownloader {
   @override
   Future<({Uint8List bytes, String extension})?> thumbnail(
     YouTubeTrackInfo info,
-  ) async => hasThumbnail ? (bytes: fixtureCover, extension: 'png') : null;
+  ) async => hasThumbnail
+      ? (bytes: thumbnailBytes ?? fixtureCover, extension: 'png')
+      : null;
 }

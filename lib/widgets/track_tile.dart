@@ -134,6 +134,7 @@ class _TrackTileState extends State<TrackTile> {
                     children: [
                       Artwork(
                         label: track.album,
+                        seedKey: track.id,
                         path: track.artPath,
                         size: 44,
                       ),
