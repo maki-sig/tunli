@@ -21,6 +21,9 @@ class LyricsSearchDialog extends StatefulWidget {
 }
 
 class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
+  final _formKey = GlobalKey();
+  final _trackFocus = FocusNode();
+  final _artistFocus = FocusNode();
   late final _track = TextEditingController(text: widget.trackName);
   late final _artist = TextEditingController(text: widget.artistName);
   List<LrclibLyrics> _results = [];
@@ -31,6 +34,8 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
   void dispose() {
     _track.dispose();
     _artist.dispose();
+    _trackFocus.dispose();
+    _artistFocus.dispose();
     super.dispose();
   }
 
@@ -72,6 +77,7 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
   Widget _field(
     String label,
     TextEditingController controller,
+    FocusNode focusNode,
     TextInputAction action,
   ) => Row(
     children: [
@@ -92,6 +98,7 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
             valueListenable: controller,
             builder: (context, value, _) => TextField(
               controller: controller,
+              focusNode: focusNode,
               enabled: !_searching,
               style: bodyText,
               decoration: InputDecoration(
@@ -139,11 +146,18 @@ class _LyricsSearchDialogState extends State<LyricsSearchDialog> {
       child: LayoutBuilder(
         builder: (context, constraints) {
           final form = Column(
+            // Preserve the field subtree when keyboard insets move it into the scroll view.
+            key: _formKey,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _field('Track name', _track, TextInputAction.next),
+              _field('Track name', _track, _trackFocus, TextInputAction.next),
               const SizedBox(height: AppSpacing.s),
-              _field('Artist name', _artist, TextInputAction.search),
+              _field(
+                'Artist name',
+                _artist,
+                _artistFocus,
+                TextInputAction.search,
+              ),
               if (_searching)
                 const Padding(
                   padding: EdgeInsets.only(top: AppSpacing.m),
