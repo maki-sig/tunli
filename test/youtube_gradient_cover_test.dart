@@ -1,12 +1,54 @@
+import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tunli/core/artwork_format.dart';
+import 'package:tunli/core/png_encoder.dart';
 import 'package:tunli/core/youtube_gradient_cover.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('PNG encoder writes standard rows with straight RGBA bytes', () {
+    final pixels = Uint8List.fromList([
+      255,
+      0,
+      0,
+      255,
+      0,
+      255,
+      0,
+      128,
+      0,
+      0,
+      255,
+      64,
+      255,
+      255,
+      255,
+      0,
+    ]);
+    final png = encodeRgbaPng(pixels, width: 2, height: 2);
+    final header = ByteData.sublistView(png);
+    expect(artworkExtension(png), 'png');
+    expect(ascii.decode(png.sublist(12, 16)), 'IHDR');
+    expect(header.getUint32(16), 2);
+    expect(header.getUint32(20), 2);
+    expect(png.sublist(24, 29), [8, 6, 0, 0, 0]);
+
+    final dataLength = header.getUint32(33);
+    expect(ascii.decode(png.sublist(37, 41)), 'IDAT');
+    final scanlines = ZLibDecoder().convert(png.sublist(41, 41 + dataLength));
+    expect(scanlines, [0, ...pixels.take(8), 0, ...pixels.skip(8)]);
+    expect(ascii.decode(png.sublist(png.length - 8, png.length - 4)), 'IEND');
+    expect(header.getUint32(png.length - 4), 0xae426082);
+    expect(
+      () => encodeRgbaPng(pixels, width: 1, height: 2),
+      throwsArgumentError,
+    );
+  });
 
   test('generates a stable square PNG with a video-seeded layout', () async {
     final thumbnail = await _thumbnail([
@@ -120,28 +162,19 @@ void main() {
 }
 
 Future<Uint8List> _thumbnail(List<ui.Color> colors) async {
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder);
-  const size = 32.0;
-  final stripeWidth = size / colors.length;
-  for (var i = 0; i < colors.length; i++) {
-    canvas.drawRect(
-      ui.Rect.fromLTWH(stripeWidth * i, 0, stripeWidth, size),
-      ui.Paint()..color = colors[i],
-    );
-  }
-  final picture = recorder.endRecording();
-  try {
-    final image = await picture.toImage(32, 32);
-    try {
-      final bytes = (await image.toByteData(format: ui.ImageByteFormat.png))!;
-      return bytes.buffer.asUint8List(bytes.offsetInBytes, bytes.lengthInBytes);
-    } finally {
-      image.dispose();
+  const size = 32;
+  final pixels = Uint8List(size * size * 4);
+  var offset = 0;
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      final color = colors[x * colors.length ~/ size].toARGB32();
+      pixels[offset++] = (color >>> 16) & 0xff;
+      pixels[offset++] = (color >>> 8) & 0xff;
+      pixels[offset++] = color & 0xff;
+      pixels[offset++] = color >>> 24;
     }
-  } finally {
-    picture.dispose();
   }
+  return encodeRgbaPng(pixels, width: size, height: size);
 }
 
 Future<Uint8List> _readCover(Uint8List png) async {

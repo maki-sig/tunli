@@ -144,6 +144,7 @@ class _AddSongsSheetState extends State<_AddSongsSheet> {
                                 key: ValueKey('add-song-${track.id}'),
                                 secondary: Artwork(
                                   label: track.album,
+                                  seedKey: track.id,
                                   path: track.artPath,
                                   size: 40,
                                 ),

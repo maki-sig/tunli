@@ -503,6 +503,7 @@ class _PlayerBodyState extends State<_PlayerBody> {
             child: Artwork(
               key: const ValueKey('full-player-artwork'),
               label: track.album,
+              seedKey: track.id,
               size: size,
               path: track.artPath,
             ),

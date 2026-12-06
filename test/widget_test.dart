@@ -4786,6 +4786,41 @@ void main() {
     expect(app.library.tracks, hasLength(2));
   });
 
+  testWidgets('tracks with the same album have distinct missing covers', (
+    tester,
+  ) async {
+    final first = a.copyWith(album: 'YouTube');
+    final second = b.copyWith(album: 'YouTube');
+    await _pumpApp(tester, [first, second]);
+
+    Finder coverFor(Track track) => find.descendant(
+      of: find.byKey(ValueKey(track.id)),
+      matching: find.byType(Artwork),
+    );
+    Gradient? gradientFor(Finder artwork) {
+      final fallback = find.descendant(
+        of: artwork,
+        matching: find.byType(DecoratedBox),
+      );
+      return (tester.widget<DecoratedBox>(fallback).decoration as BoxDecoration)
+          .gradient;
+    }
+
+    final firstGradient = gradientFor(coverFor(first));
+    final secondGradient = gradientFor(coverFor(second));
+    expect(firstGradient, isA<LinearGradient>());
+    expect(secondGradient, isA<LinearGradient>());
+    expect(firstGradient, isNot(secondGradient));
+
+    await tester.tap(find.text(first.title));
+    await tester.pumpAndSettle();
+    await _openPlayer(tester, first.title);
+    expect(
+      gradientFor(find.byKey(const ValueKey('full-player-artwork'))),
+      firstGradient,
+    );
+  });
+
   testWidgets('Import shows a blank YouTube URL field', (tester) async {
     final app = await _pumpApp(tester, []);
     await _nav(tester, 'Import');

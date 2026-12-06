@@ -1,6 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
@@ -12,31 +14,54 @@ class Artwork extends StatelessWidget {
     required this.size,
     this.path,
     this.bytes,
+    this.seedKey,
   });
 
   final String label;
   final double size;
   final String? path;
   final Uint8List? bytes;
+  final String? seedKey;
 
-  @override
-  Widget build(BuildContext context) {
+  List<Color> _fallbackColors(AppPalette palette) {
+    final seed = seedKey;
+    if (seed != null) {
+      final hash = sha256.convert(utf8.encode(seed)).bytes;
+      final hue = ((hash[0] << 8) | hash[1]) * 360 / 65536;
+      final offset = 24 + hash[2] % 49;
+      final highlight = HSLColor.fromAHSL(1, hue, .55, .58).toColor();
+      final shadow = HSLColor.fromAHSL(
+        1,
+        (hue + offset) % 360,
+        .46,
+        .36,
+      ).toColor();
+      return [
+        Color.lerp(palette.raised, highlight, .68)!,
+        Color.lerp(palette.raised, shadow, .52)!,
+      ];
+    }
+
     final hash = label.codeUnits.fold(
       0,
       (value, code) => (31 * value + code) % 997,
     );
-    final palette = context.palette;
     final base = (7 + hash % 10) / 255;
     final lift = base + (10 + hash % 8) / 255;
-    final fallback = DecoratedBox(
+    return [
+      Color.lerp(palette.raised, palette.primary, lift)!,
+      Color.lerp(palette.raised, palette.primary, base)!,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget fallback() => DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            Color.lerp(palette.raised, palette.primary, lift)!,
-            Color.lerp(palette.raised, palette.primary, base)!,
-          ],
+          colors: _fallbackColors(context.palette),
         ),
       ),
     );
@@ -53,15 +78,15 @@ class Artwork extends StatelessWidget {
                   data,
                   fit: BoxFit.cover,
                   cacheWidth: cacheWidth,
-                  errorBuilder: (_, _, _) => fallback,
+                  errorBuilder: (_, _, _) => fallback(),
                 )
               : file == null
-              ? fallback
+              ? fallback()
               : Image.file(
                   File(file),
                   fit: BoxFit.cover,
                   cacheWidth: cacheWidth,
-                  errorBuilder: (_, _, _) => fallback,
+                  errorBuilder: (_, _, _) => fallback(),
                 ),
         ),
       ),

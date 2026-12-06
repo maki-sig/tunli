@@ -253,7 +253,7 @@ class _ImportPageState extends State<ImportPage> {
     try {
       var art = file.art;
       final path = file.path;
-      if (art == null && !file.artCleared && path != null) {
+      if (art == null && file.canReadEmbeddedArt && path != null) {
         try {
           art = await importer.metadata.cover(path);
         } catch (_) {

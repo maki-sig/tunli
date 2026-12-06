@@ -4,7 +4,10 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/painting.dart' show HSLColor;
+
+import 'png_encoder.dart';
 
 const _sampleSize = 32;
 const _coverSize = 300;
@@ -44,9 +47,14 @@ Future<Uint8List?> generateYouTubeGradientCover(
 
   final rotation = ((hash[0] << 8) | hash[1]) * 2 * math.pi / 65536;
   try {
-    return await _renderPng(palette, rotation);
-  } catch (_) {
-    // A failed cover should never prevent an audio import.
+    final pixels = _renderGradientRgba(
+      size: _coverSize,
+      palette: palette,
+      rotation: rotation,
+    );
+    return encodeRgbaPng(pixels, width: _coverSize, height: _coverSize);
+  } catch (error) {
+    if (kDebugMode) debugPrint('Could not generate YouTube cover: $error');
     return null;
   }
 }
@@ -131,39 +139,52 @@ class _ColorBucket {
   );
 }
 
-Future<Uint8List?> _renderPng(List<ui.Color> palette, double rotation) async {
-  const size = _coverSize * 1.0;
-  const center = ui.Offset(size / 2, size / 2);
-  const bounds = ui.Rect.fromLTWH(0, 0, size, size);
-  final recorder = ui.PictureRecorder();
-  final canvas = ui.Canvas(recorder);
-  canvas.drawColor(palette.first, ui.BlendMode.src);
-
-  for (var i = 1; i < palette.length; i++) {
-    final angle = rotation + (i - 1) * 2 * math.pi / (palette.length - 1);
-    final anchor =
-        center + ui.Offset(math.cos(angle), math.sin(angle)) * (size * .32);
-    final color = palette[i];
-    final paint = ui.Paint()
-      ..shader = ui.Gradient.radial(
-        anchor,
-        size * .7,
-        [color, color.withAlpha(153), color.withAlpha(0)],
-        const [0, .32, 1],
-      );
-    canvas.drawRect(bounds, paint);
+Uint8List _renderGradientRgba({
+  required int size,
+  required List<ui.Color> palette,
+  required double rotation,
+}) {
+  final base = palette.first;
+  final radius = size * .7;
+  final radiusSquared = radius * radius;
+  final center = size / 2;
+  final spread = size * .32;
+  final layers = <({double x, double y, ui.Color color})>[];
+  for (var index = 1; index < palette.length; index++) {
+    final angle = rotation + (index - 1) * 2 * math.pi / (palette.length - 1);
+    layers.add((
+      x: center + math.cos(angle) * spread,
+      y: center + math.sin(angle) * spread,
+      color: palette[index],
+    ));
   }
 
-  final picture = recorder.endRecording();
-  try {
-    final image = await picture.toImage(_coverSize, _coverSize);
-    try {
-      final png = await image.toByteData(format: ui.ImageByteFormat.png);
-      return png?.buffer.asUint8List(png.offsetInBytes, png.lengthInBytes);
-    } finally {
-      image.dispose();
+  final pixels = Uint8List(size * size * 4);
+  var offset = 0;
+  for (var y = 0; y < size; y++) {
+    for (var x = 0; x < size; x++) {
+      var red = base.r;
+      var green = base.g;
+      var blue = base.b;
+      for (final layer in layers) {
+        final dx = x + .5 - layer.x;
+        final dy = y + .5 - layer.y;
+        final distanceSquared = dx * dx + dy * dy;
+        if (distanceSquared >= radiusSquared) continue;
+        final distance = math.sqrt(distanceSquared) / radius;
+        // Match the opacity stops of the original gradient.
+        final alpha = distance < .32
+            ? 1 - .40 * distance / .32
+            : .60 * (1 - distance) / .68;
+        red += (layer.color.r - red) * alpha;
+        green += (layer.color.g - green) * alpha;
+        blue += (layer.color.b - blue) * alpha;
+      }
+      pixels[offset++] = (red * 255).round();
+      pixels[offset++] = (green * 255).round();
+      pixels[offset++] = (blue * 255).round();
+      pixels[offset++] = 255;
     }
-  } finally {
-    picture.dispose();
   }
+  return pixels;
 }

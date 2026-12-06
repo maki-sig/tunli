@@ -29,12 +29,14 @@ class TrackDetailsDraft {
     this.trackNumber,
     this.artPath,
     this.artBytes,
+    this.artworkSeed,
   });
 
   final String title, artist, album, genre;
   final int? year, trackNumber;
   final String? artPath;
   final Uint8List? artBytes;
+  final String? artworkSeed;
 }
 
 Future<void> openLibraryTrackEditor(BuildContext context, Track track) {
@@ -71,6 +73,7 @@ Future<void> openEditTrackDetails(
     year: track.year,
     trackNumber: track.trackNumber,
     artPath: track.artPath,
+    artworkSeed: track.id,
   ),
   onSave: onSave,
 );
@@ -417,6 +420,7 @@ class _EditTrackDetailsPageState extends State<EditTrackDetailsPage> {
           Artwork(
             key: const ValueKey('cover-preview'),
             label: _value('Album'),
+            seedKey: widget.initial.artworkSeed,
             size: previewSize,
             path: _removeArt ? null : widget.initial.artPath,
             bytes:
