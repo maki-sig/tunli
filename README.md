@@ -10,9 +10,9 @@ Tunli is an offline-first basic music player built with Flutter and currently ta
 
 ### Android
 
-Tunli 1.0.0 was built in Android release mode and signed with the Android debug key.
+Tunli 1.0.1 was built in Android release mode and signed with the Android debug key.
 
-1. Open the [Tunli v1.0.0 release](https://github.com/maki-sig/tunli/releases/tag/v1.0.0) and look for the `.apk` under **Assets**. Sign in with a GitHub account that has repository access if prompted.
+1. Open the [Tunli v1.0.1 release](https://github.com/maki-sig/tunli/releases/tag/v1.0.1) and look for the `.apk` under **Assets**. Sign in with a GitHub account that has repository access if prompted.
 2. Download the APK and open it on your Android device. If prompted, allow the app opening the APK to install it.
 
 If the release asset is unavailable, run `flutter build apk --release` from the project root. The APK will be at `build/app/outputs/flutter-apk/app-release.apk`.
