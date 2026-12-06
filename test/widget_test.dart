@@ -711,17 +711,34 @@ void main() {
         await tester.enterText(fields.last, a.artist);
         await tester.enterText(fields.first, 'Alternate title');
         addTearDown(tester.view.resetViewInsets);
-        tester.view.viewInsets = FakeViewPadding(
-          bottom: 300 * tester.view.devicePixelRatio,
-        );
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 350));
-        expect(find.text('Search lyrics').hitTestable(), findsOneWidget);
-        expect(search.hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-        tester.view.resetViewInsets();
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 350));
+        for (final field in [fields.first, fields.last]) {
+          await tester.tap(field);
+          await tester.pump();
+          final editable = find.descendant(
+            of: field,
+            matching: find.byType(EditableText),
+          );
+          final focus = tester.widget<EditableText>(editable).focusNode;
+          expect(focus.hasFocus, isTrue);
+          expect(tester.testTextInput.isVisible, isTrue);
+
+          tester.view.viewInsets = FakeViewPadding(
+            bottom: 300 * tester.view.devicePixelRatio,
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(tester.widget<EditableText>(editable).focusNode, same(focus));
+          expect(focus.hasFocus, isTrue);
+          expect(tester.testTextInput.isVisible, isTrue);
+          expect(find.text('Search lyrics').hitTestable(), findsOneWidget);
+          expect(search.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          tester.view.resetViewInsets();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 350));
+          expect(focus.hasFocus, isTrue);
+        }
         initialExtent = dialogExtent();
         for (final widget in [
           find.text('Search lyrics'),
