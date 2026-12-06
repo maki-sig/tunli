@@ -24,6 +24,36 @@ abstract interface class EqualizerControl {
   Future<EqualizerSettings?> setBand(int index, int level);
 }
 
+class CachedEqualizer implements EqualizerControl {
+  CachedEqualizer(this._control);
+
+  final EqualizerControl _control;
+  EqualizerSettings? lastKnown;
+
+  Future<EqualizerSettings?> _remember(
+    Future<EqualizerSettings?> change,
+  ) async {
+    final settings = await change;
+    if (settings != null) lastKnown = settings;
+    return settings;
+  }
+
+  @override
+  Future<EqualizerSettings?> read() => _remember(_control.read());
+
+  @override
+  Future<EqualizerSettings?> setEnabled(bool enabled) =>
+      _remember(_control.setEnabled(enabled));
+
+  @override
+  Future<EqualizerSettings?> setPreset(String preset) =>
+      _remember(_control.setPreset(preset));
+
+  @override
+  Future<EqualizerSettings?> setBand(int index, int level) =>
+      _remember(_control.setBand(index, level));
+}
+
 class AndroidEqualizer implements EqualizerControl {
   const AndroidEqualizer(String playerId)
     : _playerId = playerId,

@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../core/theme.dart';
+import 'fade_popup_menu.dart';
 import 'search_field.dart';
 
 class DetailSearchToggle extends StatelessWidget {
@@ -79,13 +80,11 @@ class QueryActionRow<T extends Enum> extends StatelessWidget {
           onPressed: onFilter,
         ),
         const SizedBox(width: AppSpacing.xs),
-        PopupMenuButton<Object>(
+        FadePopupMenuButton<Object>(
           key: ValueKey('$keyPrefix-sort'),
           tooltip: sortLabel,
           icon: const Icon(Icons.sort_rounded, size: 21),
           style: palette.searchActionStyle,
-          padding: EdgeInsets.zero,
-          popUpAnimationStyle: modalAnimation(context),
           onSelected: (choice) {
             if (choice is T) {
               onSort(choice, descending);

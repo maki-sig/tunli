@@ -42,6 +42,7 @@ import 'package:tunli/state/playlist_controller.dart';
 import 'package:tunli/state/settings_controller.dart';
 import 'package:tunli/widgets/app_bottom_nav.dart';
 import 'package:tunli/widgets/artwork.dart';
+import 'package:tunli/widgets/fade_popup_menu.dart';
 import 'package:tunli/widgets/playlist_cover.dart';
 import 'package:tunli/widgets/popup_action_label.dart';
 import 'package:tunli/widgets/queue_sheet.dart';
@@ -3802,9 +3803,14 @@ void main() {
           tester.widget<CheckedPopupMenuItem<Object>>(number).checked,
           isTrue,
         );
-        await tester.tap(
-          find.widgetWithText(CheckedPopupMenuItem<Object>, 'Descending'),
+        final descending = find.widgetWithText(
+          CheckedPopupMenuItem<Object>,
+          'Descending',
         );
+        await tester.ensureVisible(descending);
+        await tester.pumpAndSettle();
+        expect(descending.hitTestable(), findsOneWidget);
+        await tester.tap(descending);
         await tester.pumpAndSettle();
         expect(
           tester.getTopLeft(find.byKey(ValueKey(second.id))).dy,
@@ -4103,7 +4109,7 @@ void main() {
       expect(tester.getSize(controls[i]), const Size.square(controlHeight));
     }
     expect(
-      tester.widget<PopupMenuButton<Object>>(sort).style,
+      tester.widget<FadePopupMenuButton<Object>>(sort).style,
       tester.element(sort).palette.searchActionStyle,
     );
     expect(
@@ -5630,7 +5636,7 @@ void main() {
       final sort = find.byKey(const ValueKey('library-sort'));
       final sortSize = tester.getSize(sort);
       final sortBackground = await buttonBackground(sort);
-      final sortStyle = tester.widget<PopupMenuButton<bool>>(sort).style;
+      final sortStyle = tester.widget<FadePopupMenuButton<bool>>(sort).style;
       final searchDecoration = tester
           .widget<TextField>(find.byType(TextField))
           .decoration!;

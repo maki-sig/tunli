@@ -15,6 +15,7 @@ import '../models/track.dart';
 import '../playback/player_controller.dart';
 import '../state/library_controller.dart';
 import '../state/player_lyrics_session.dart';
+import 'fade_popup_menu.dart';
 import 'lyrics_form_dialog.dart';
 import 'lyrics_search_dialog.dart';
 import 'lyrics_timing_dialog.dart';
@@ -410,11 +411,11 @@ class _LyricsPanelState extends State<LyricsPanel> {
   }
 
   Widget _menu(BuildContext context, double size, {required bool synced}) =>
-      PopupMenuButton<_LyricsAction>(
+      FadePopupMenuButton<_LyricsAction>(
         key: const ValueKey('lyrics-menu'),
         tooltip: 'Lyrics options',
         enabled: _busy == null,
-        padding: EdgeInsets.zero,
+        boundsContext: this.context,
         style: context.palette.searchActionStyle.copyWith(
           fixedSize: WidgetStatePropertyAll(Size.square(size)),
           minimumSize: const WidgetStatePropertyAll(Size.zero),
@@ -423,7 +424,6 @@ class _LyricsPanelState extends State<LyricsPanel> {
         icon: _busy == null
             ? const Icon(Icons.more_horiz_rounded, size: 18)
             : const _LyricsProgress(),
-        popUpAnimationStyle: modalAnimation(context),
         onSelected: _runAction,
         itemBuilder: (_) => [
           for (final (action, key, icon, label) in [

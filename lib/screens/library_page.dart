@@ -10,6 +10,7 @@ import '../state/library_controller.dart';
 import '../state/track_query.dart';
 import '../widgets/artwork.dart';
 import '../widgets/empty_state.dart';
+import '../widgets/fade_popup_menu.dart';
 import '../widgets/filter_sheet.dart';
 import '../widgets/search_field.dart';
 import 'group_detail_page.dart';
@@ -221,11 +222,9 @@ class _LibraryPageState extends State<LibraryPage> {
                         ),
                       if (_kind != GroupKind.genre)
                         const SizedBox(width: AppSpacing.xs),
-                      PopupMenuButton<bool>(
+                      FadePopupMenuButton<bool>(
                         key: const ValueKey('library-sort'),
-                        popUpAnimationStyle: modalAnimation(context),
                         style: context.palette.searchActionStyle,
-                        padding: EdgeInsets.zero,
                         tooltip: 'Sort ${_kind.plural.toLowerCase()}',
                         initialValue: tab.descending,
                         icon: const Icon(Icons.sort_by_alpha_rounded, size: 21),
