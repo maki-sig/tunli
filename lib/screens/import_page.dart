@@ -6,6 +6,7 @@ import '../core/app_scope.dart';
 import '../core/constants.dart';
 import '../core/formatters.dart';
 import '../core/theme.dart';
+import '../data/folder_scan_service.dart';
 import '../data/import_service.dart';
 import '../data/youtube_downloader.dart';
 
@@ -32,6 +33,10 @@ class _ImportPageState extends State<ImportPage> {
   int _processed = 0, _total = 0;
   bool _downloading = false;
   bool _editing = false;
+  bool _scanning = false, _cancelScan = false;
+  String? _scanSummary;
+  final _folderStatus = <String, String>{};
+  final _scanChanges = ValueNotifier(0);
   String? _ytError;
   YouTubeDownloadProgress? _ytProgress;
 
@@ -61,6 +66,22 @@ class _ImportPageState extends State<ImportPage> {
     _importer?.library.removeListener(_libraryChanged);
     _importer = importer;
     importer.library.addListener(_libraryChanged);
+    if (importer.supportsFolders) {
+      final config = AppScope.of(context).settings.current;
+      if (config.autoScanOnLaunch) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            unawaited(
+              _scanFolders(
+                config.importFolders,
+                autoImport: config.autoImportScanned,
+                reportOnCompletion: true,
+              ),
+            );
+          }
+        });
+      }
+    }
   }
 
   void _libraryChanged() {
@@ -71,19 +92,23 @@ class _ImportPageState extends State<ImportPage> {
   Future<void> _pick({required bool folder}) async {
     final importer = _importer!;
     FocusManager.instance.primaryFocus?.unfocus();
+    if (folder) {
+      try {
+        final directory = await importer.folders.pick();
+        if (mounted && directory != null) await _scanFolders([directory]);
+      } catch (_) {
+        if (mounted) {
+          importer.library.reportWarning('The folder could not be opened.');
+        }
+      }
+      return;
+    }
     setState(() => _reading = true);
     try {
-      final selection = folder
-          ? await importer.pickFolder()
-          : (files: await importer.pickFiles(), capped: false);
+      final files = await importer.pickFiles();
       if (!mounted) return;
-      setState(() => _files.addAll(selection.files));
-      if (selection.capped) {
-        importer.library.reportWarning(
-          'Only the first $folderImportLimit audio files in the folder were added.',
-        );
-      }
-      for (final item in selection.files) {
+      setState(() => _files.addAll(files));
+      for (final item in files) {
         if (!mounted) break;
         await importer.inspect(item);
         if (!mounted) {
@@ -93,14 +118,278 @@ class _ImportPageState extends State<ImportPage> {
         setState(() => importer.markDuplicates(_files));
       }
     } catch (_) {
-      importer.library.reportWarning(
-        folder
-            ? 'The folder could not be opened.'
-            : 'The file picker could not be opened.',
-      );
+      importer.library.reportWarning('The file picker could not be opened.');
     } finally {
       if (mounted) setState(() => _reading = false);
     }
+  }
+
+  Future<void> _scanFolders(
+    List<String> folders, {
+    bool autoImport = false,
+    bool reportOnCompletion = false,
+    bool device = false,
+  }) async {
+    if (_scanning || (!device && folders.isEmpty)) return;
+    final importer = _importer!;
+    final exclusions = AppScope.of(context).settings.current.excludedFolders;
+    _cancelScan = false;
+    setState(() => _scanning = true);
+    var queued = 0, imported = 0, skipped = 0, scanned = 0;
+    var capped = false;
+    var failedFolders = 0;
+    String? deviceError;
+    void update(String message) {
+      if (mounted) setState(() => _scanSummary = message);
+    }
+
+    try {
+      for (final folder in device ? <String?>[null] : folders) {
+        if (!mounted || _cancelScan || capped) break;
+        final label = folder == null
+            ? 'device audio'
+            : FolderScanService.displayName(folder);
+        final before = (queued, imported, skipped, scanned);
+        update('Scanning $label…');
+        try {
+          final files = folder == null
+              ? importer.folders.scanDevice(
+                  exclusions,
+                  isCancelled: () => !mounted || _cancelScan,
+                )
+              : importer.folders.scan(folder, exclusions);
+          await for (final file in files) {
+            if (!mounted || _cancelScan) break;
+            scanned++;
+            final item = ImportFile(
+              file.name,
+              file.path,
+              documentUri: file.uri,
+            );
+            if (file.size case final size? when size > 0) {
+              item.size = size;
+              if (_known(item.fingerprint)) {
+                skipped++;
+                continue;
+              }
+            }
+            if (queued + imported >= folderImportLimit) {
+              capped = true;
+              break;
+            }
+            await importer.inspect(item);
+            if (!mounted || _cancelScan) {
+              await item.release();
+              break;
+            }
+            if (item.status != ImportStatus.ready || _known(item.fingerprint)) {
+              skipped++;
+              await item.release();
+              continue;
+            }
+            if (!device && autoImport && !_busy && !widget.storageBusy.value) {
+              widget.storageBusy.value = true;
+              try {
+                await importer.importOne(item);
+              } finally {
+                if (mounted) widget.storageBusy.value = false;
+              }
+            }
+            if (!mounted || _cancelScan) {
+              await item.release();
+              break;
+            }
+            if (item.status == ImportStatus.done) {
+              imported++;
+            } else if (item.status == ImportStatus.ready ||
+                item.status == ImportStatus.failed) {
+              queued++;
+              setState(() => _files.add(item));
+            } else {
+              skipped++;
+              await item.release();
+            }
+            update(
+              'Scanning $label… $scanned found, $queued queued, $imported imported, $skipped skipped.',
+            );
+          }
+          if (folder == null) continue;
+          _folderStatus[folder] = capped
+              ? 'Scan limit reached'
+              : _cancelScan
+              ? 'Cancelled'
+              : scanned == before.$4
+              ? 'No audio found'
+              : '${queued - before.$1} queued, ${imported - before.$2} imported, ${skipped - before.$3} skipped';
+        } on AudioScanPermissionDenied {
+          deviceError = 'Allow audio access in Android Settings to scan device audio, or use Choose folder.';
+        } catch (_) {
+          if (folder == null) {
+            deviceError = 'Device audio could not be scanned. Try again or use Choose folder.';
+          } else {
+            failedFolders++;
+            _folderStatus[folder] =
+                'Folder could not be read. Check folder access.';
+          }
+        }
+      }
+    } finally {
+      final prefix = _cancelScan
+          ? 'Scan cancelled'
+          : capped
+          ? 'Scan limit reached'
+          : 'Scan complete';
+      if (mounted) {
+        setState(() {
+          _scanning = false;
+          _scanSummary =
+              deviceError ??
+              '$prefix. $scanned found, $queued queued, $imported imported, $skipped skipped.'
+                  '${failedFolders == 0 ? '' : ' Could not read $failedFolders folder(s). Check folder access.'}';
+        });
+      }
+      if (mounted) {
+        _scanChanges.value++;
+        if (reportOnCompletion) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Folder scan: $queued ready for review, $imported added.'
+                '${failedFolders == 0 ? '' : ' Some folders could not be read.'}',
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
+
+  bool _known(String fingerprint) =>
+      _importer!.library.tracks.any(
+        (track) => track.sourceFingerprint == fingerprint,
+      ) ||
+      _files.any(
+        (item) =>
+            item.fingerprint == fingerprint &&
+            item.status != ImportStatus.failed,
+      );
+
+  Future<void> _manageFolders() async {
+    final settings = AppScope.of(context).settings;
+    Future<void> add(bool excluded) async {
+      try {
+        final folder = await _importer!.folders.pick();
+        if (!mounted || folder == null) return;
+        final current = excluded
+            ? settings.current.excludedFolders
+            : settings.current.importFolders;
+        if (!current.contains(folder)) {
+          await settings.setFolders([...current, folder], excluded: excluded);
+        }
+      } catch (_) {
+        if (mounted) {
+          _importer!.library.reportWarning(
+            'Folder access could not be granted.',
+          );
+        }
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (dialogContext) => ListenableBuilder(
+        listenable: Listenable.merge([settings, _scanChanges]),
+        builder: (_, _) {
+          final config = settings.current;
+          return AlertDialog(
+            scrollable: true,
+            title: const Text('Scan folders'),
+            content: SizedBox(
+              width: 460,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Scan on launch'),
+                    value: config.autoScanOnLaunch,
+                    onChanged: settings.setAutoScanOnLaunch,
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Import scanned tracks automatically'),
+                    subtitle: const Text(
+                      'When off, tracks go to Pending Files.',
+                    ),
+                    value: config.autoImportScanned,
+                    onChanged: settings.setAutoImportScanned,
+                  ),
+                  for (final (label, folders, excluded) in [
+                    ('Scan locations', config.importFolders, false),
+                    ('Excluded folders', config.excludedFolders, true),
+                  ]) ...[
+                    Text(label, style: context.sectionText),
+                    for (final folder in folders)
+                      ListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(FolderScanService.displayName(folder)),
+                        subtitle: excluded || _folderStatus[folder] == null
+                            ? null
+                            : Text(_folderStatus[folder]!),
+                        trailing: IconButton(
+                          tooltip: 'Remove folder',
+                          icon: const Icon(Icons.close),
+                          onPressed: _scanning
+                              ? null
+                              : () => settings.setFolders(
+                                  folders
+                                      .where((entry) => entry != folder)
+                                      .toList(),
+                                  excluded: excluded,
+                                ),
+                        ),
+                      ),
+                    TextButton.icon(
+                      onPressed: _scanning ? null : () => add(excluded),
+                      icon: const Icon(Icons.add),
+                      label: Text(excluded ? 'Add exclusion' : 'Add folder'),
+                    ),
+                  ],
+                  if (settings.saveFailed)
+                    TextButton(
+                      onPressed: settings.retrySave,
+                      child: const Text('Retry saving settings'),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Close'),
+              ),
+              FilledButton(
+                onPressed: _scanning || config.importFolders.isEmpty
+                    ? null
+                    : () {
+                        Navigator.pop(dialogContext);
+                        unawaited(
+                          _scanFolders(
+                            config.importFolders,
+                            autoImport: config.autoImportScanned,
+                            reportOnCompletion: true,
+                          ),
+                        );
+                      },
+                child: const Text('Scan now'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _download() async {
@@ -299,6 +588,7 @@ class _ImportPageState extends State<ImportPage> {
 
   @override
   void dispose() {
+    _scanChanges.dispose();
     _ytUrl.dispose();
     _importer?.library.removeListener(_libraryChanged);
     for (final file in _files) {
@@ -429,12 +719,41 @@ class _ImportPageState extends State<ImportPage> {
             ),
             if (supportsFolders)
               OutlinedButton.icon(
-                onPressed: _busy ? null : () => _pick(folder: true),
+                onPressed: _busy || _scanning
+                    ? null
+                    : () => _pick(folder: true),
                 icon: const Icon(Icons.folder_open_rounded),
                 label: const Text('Choose folder'),
               ),
+            if (supportsFolders)
+              OutlinedButton.icon(
+                onPressed: _manageFolders,
+                icon: const Icon(Icons.manage_search_rounded),
+                label: const Text('Scan folders'),
+              ),
+            if (supportsFolders &&
+                _importer?.folders.supportsDeviceScan == true)
+              OutlinedButton.icon(
+                onPressed: _busy || _scanning
+                    ? null
+                    : () => _scanFolders(const [], device: true),
+                icon: const Icon(Icons.library_music_outlined),
+                label: const Text('Auto import'),
+              ),
           ],
         ),
+        if (_scanSummary case final summary?) ...[
+          const SizedBox(height: AppSpacing.s),
+          Semantics(
+            liveRegion: true,
+            child: Text(summary, style: context.metaText),
+          ),
+          if (_scanning)
+            TextButton(
+              onPressed: () => _cancelScan = true,
+              child: const Text('Cancel scan'),
+            ),
+        ],
         if (_reading) ...[
           const SizedBox(height: AppSpacing.m),
           const LinearProgressIndicator(semanticsLabel: 'Reading files'),

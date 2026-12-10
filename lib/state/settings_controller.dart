@@ -1,7 +1,8 @@
-import 'package:flutter/foundation.dart' show ValueListenable;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:material_ui/material_ui.dart';
 
 import '../data/settings_store.dart';
+import '../models/eq_preset.dart';
 
 class SettingsController extends ChangeNotifier {
   SettingsController(this.store);
@@ -10,12 +11,13 @@ class SettingsController extends ChangeNotifier {
   final _themeMode = ValueNotifier(ThemeMode.system);
   Future<void> _writes = Future.value();
   bool _saveFailed = false;
-  int _crossfadeSeconds = 0;
+  AppSettings _settings = const AppSettings();
+  AppSettings get current => _settings;
   bool _disposed = false;
 
   ThemeMode get themeMode => _themeMode.value;
   ValueListenable<ThemeMode> get themeModeChanges => _themeMode;
-  int get crossfadeSeconds => _crossfadeSeconds;
+  int get crossfadeSeconds => _settings.crossfadeSeconds;
   bool get saveFailed => _saveFailed;
 
   Future<void> load() async {
@@ -25,22 +27,52 @@ class SettingsController extends ChangeNotifier {
   }
 
   Future<void> setThemeMode(ThemeMode mode) =>
-      _save(AppSettings(themeMode: mode, crossfadeSeconds: crossfadeSeconds));
+      _save(_settings.copyWith(themeMode: mode));
 
   Future<void> setCrossfadeSeconds(int seconds) => _save(
-    AppSettings(
-      themeMode: themeMode,
+    _settings.copyWith(
       crossfadeSeconds: seconds.clamp(0, AppSettings.maxCrossfadeSeconds),
     ),
   );
 
-  Future<void> retrySave() => setThemeMode(themeMode);
+  Future<void> setAutoScanOnLaunch(bool enabled) =>
+      _save(_settings.copyWith(autoScanOnLaunch: enabled));
+
+  Future<void> setAutoImportScanned(bool enabled) =>
+      _save(_settings.copyWith(autoImportScanned: enabled));
+
+  Future<void> setFolders(List<String> folders, {required bool excluded}) =>
+      _save(
+        excluded
+            ? _settings.copyWith(excludedFolders: List.unmodifiable(folders))
+            : _settings.copyWith(importFolders: List.unmodifiable(folders)),
+      );
+
+  Future<void> setEqPresets(List<EqPreset> presets, String? selectedId) =>
+      _save(
+        _settings.copyWith(
+          eqPresets: List.unmodifiable(presets),
+          selectedEqPresetId: selectedId,
+          clearSelectedPreset: selectedId == null,
+        ),
+      );
+
+  Future<void> selectEqPreset(String? id) =>
+      setEqPresets(_settings.eqPresets, id);
+
+  Future<void> retrySave() => _save(_settings);
 
   Future<void> _save(AppSettings settings) {
     if (_disposed ||
         (!_saveFailed &&
             settings.themeMode == themeMode &&
-            settings.crossfadeSeconds == crossfadeSeconds)) {
+            settings.crossfadeSeconds == crossfadeSeconds &&
+            settings.autoScanOnLaunch == _settings.autoScanOnLaunch &&
+            settings.autoImportScanned == _settings.autoImportScanned &&
+            settings.selectedEqPresetId == _settings.selectedEqPresetId &&
+            listEquals(settings.importFolders, _settings.importFolders) &&
+            listEquals(settings.excludedFolders, _settings.excludedFolders) &&
+            listEquals(settings.eqPresets, _settings.eqPresets))) {
       return _writes;
     }
     _saveFailed = false;
@@ -61,7 +93,7 @@ class SettingsController extends ChangeNotifier {
   }
 
   void _apply(AppSettings settings) {
-    _crossfadeSeconds = settings.crossfadeSeconds;
+    _settings = settings;
     _themeMode.value = settings.themeMode;
     notifyListeners();
   }

@@ -7,21 +7,27 @@ import 'package:material_ui/material_ui.dart';
 
 import '../core/formatters.dart';
 import '../core/theme.dart';
+import '../models/eq_preset.dart';
 import '../playback/equalizer.dart';
+import '../state/settings_controller.dart';
 
 Future<void> openEqualizerSheet(
   BuildContext context,
-  EqualizerControl? control,
-) => showModalBottomSheet<void>(
+  EqualizerControl? control, {
+  SettingsController? settingsController,
+}) => showModalBottomSheet<void>(
   context: context,
   useSafeArea: true,
   isScrollControlled: true,
   sheetAnimationStyle: modalAnimation(context),
-  builder: (_) => _EqualizerSheet(control: control),
+  builder: (_) =>
+      _EqualizerSheet(control: control, settingsController: settingsController),
 );
 
 class _EqualizerSheet extends StatefulWidget {
-  const _EqualizerSheet({required this.control});
+  const _EqualizerSheet({required this.control, this.settingsController});
+
+  final SettingsController? settingsController;
 
   final EqualizerControl? control;
 
@@ -244,6 +250,8 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
       ),
       const SizedBox(height: AppSpacing.xs),
       _preset(control, settings),
+      if (widget.settingsController != null && settings.bands.isNotEmpty)
+        _presetActions(control, settings),
       if (settings.bands.isNotEmpty) ...[
         const SizedBox(height: AppSpacing.m),
         _bands(control, settings),
@@ -251,8 +259,156 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
     ];
   }
 
+  Future<String?> _askPresetName() async {
+    var name = '';
+    return showDialog<String>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Save equalizer preset'),
+        content: TextField(
+          autofocus: true,
+          maxLength: 60,
+          decoration: const InputDecoration(labelText: 'Preset name'),
+          onChanged: (value) => name = value.trim(),
+          onSubmitted: (_) {
+            if (name.isNotEmpty) Navigator.pop(dialogContext, name);
+          },
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (name.isNotEmpty) Navigator.pop(dialogContext, name);
+            },
+            child: const Text('Save preset'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _saveCustomPreset(
+    EqualizerSettings current, {
+    EqPreset? existing,
+  }) async {
+    final controller = widget.settingsController!;
+    final name = existing?.name ?? await _askPresetName();
+    if (!mounted || name == null) return;
+    final config = controller.current;
+    final preset = EqPreset(
+      id: existing?.id ?? DateTime.now().microsecondsSinceEpoch.toString(),
+      name: name,
+      enabled: current.enabled,
+      bands: List.unmodifiable(current.bands),
+    );
+    await controller.setEqPresets([
+      for (final item in config.eqPresets)
+        if (item.id == preset.id) preset else item,
+      if (existing == null) preset,
+    ], preset.id);
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _deleteCustomPreset(EqPreset preset) async {
+    final controller = widget.settingsController!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      animationStyle: modalAnimation(context),
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete equalizer preset?'),
+        content: Text(preset.name),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: context.palette.destructiveTextButtonStyle,
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    final remaining = controller.current.eqPresets
+        .where((item) => item.id != preset.id)
+        .toList();
+    await controller.setEqPresets(remaining, null);
+    if (mounted) setState(() {});
+  }
+
+  EqPreset? get _selectedPreset {
+    final config = widget.settingsController?.current;
+    return config?.eqPresets
+        .where((item) => item.id == config.selectedEqPresetId)
+        .firstOrNull;
+  }
+
+  Widget _presetActions(EqualizerControl control, EqualizerSettings settings) {
+    final selected = _selectedPreset;
+    final edited =
+        selected != null &&
+        (selected.enabled != settings.enabled ||
+            !listEquals(selected.bands, settings.bands));
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (edited) Text('Custom (unsaved changes)', style: context.metaText),
+        if (widget.settingsController?.saveFailed == true)
+          TextButton(
+            onPressed: () async {
+              await widget.settingsController!.retrySave();
+              if (mounted) setState(() {});
+            },
+            child: const Text('Retry saving presets'),
+          ),
+        Wrap(
+          spacing: AppSpacing.s,
+          children: [
+            if (selected != null)
+              TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _saveCustomPreset(settings, existing: selected),
+                child: const Text('Save'),
+              ),
+            TextButton(
+              onPressed: _busy ? null : () => _saveCustomPreset(settings),
+              child: const Text('Save as'),
+            ),
+            if (selected != null)
+              TextButton(
+                onPressed: _busy ? null : () => _deleteCustomPreset(selected),
+                child: const Text('Delete'),
+              ),
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => _update(
+                      () => applyEqualizerBands(control, settings, [
+                        for (final band in settings.bands)
+                          (frequency: band.frequency, level: 0),
+                      ]),
+                      'The equalizer could not be reset.',
+                    ),
+              child: const Text('Reset'),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
   Widget _preset(EqualizerControl control, EqualizerSettings settings) {
     final palette = context.palette;
+    final custom =
+        widget.settingsController?.current.eqPresets ?? const <EqPreset>[];
+    final selected = _selectedPreset;
     return Row(
       children: [
         ExcludeSemantics(child: Text('Preset', style: context.metaText)),
@@ -279,11 +435,21 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
                       dropdownColor: palette.raised,
                       borderRadius: AppRadius.standard,
                       style: bodyText.copyWith(color: palette.text),
-                      value: settings.presets.contains(settings.preset)
+                      value: selected != null
+                          ? 'custom:${selected.id}'
+                          : settings.presets.contains(settings.preset)
                           ? settings.preset
                           : null,
                       hint: const Text('Custom'),
                       items: [
+                        for (final item in custom)
+                          DropdownMenuItem(
+                            value: 'custom:${item.id}',
+                            child: Text(
+                              '${item.name} (custom)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
                         for (final preset in settings.presets)
                           DropdownMenuItem(
                             value: preset,
@@ -299,7 +465,36 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
                           : (preset) {
                               if (preset != null) {
                                 _update(
-                                  () => control.setPreset(preset),
+                                  () async {
+                                    final saved = custom
+                                        .where(
+                                          (item) =>
+                                              'custom:${item.id}' == preset,
+                                        )
+                                        .firstOrNull;
+                                    final EqualizerSettings? applied;
+                                    if (saved == null) {
+                                      applied = await control.setPreset(preset);
+                                    } else {
+                                      final bands = await applyEqualizerBands(
+                                        control,
+                                        settings,
+                                        saved.bands,
+                                      );
+                                      applied =
+                                          bands != null &&
+                                              bands.enabled != saved.enabled
+                                          ? await control.setEnabled(
+                                              saved.enabled,
+                                            )
+                                          : bands;
+                                    }
+                                    if (applied != null) {
+                                      await widget.settingsController
+                                          ?.selectEqPreset(saved?.id);
+                                    }
+                                    return applied;
+                                  },
                                   'The equalizer preset could not be applied.',
                                 );
                               }
@@ -321,17 +516,22 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
 
     return SliderTheme(
       data: SliderTheme.of(context).copyWith(
+        trackHeight: 6,
         activeTrackColor: accent,
         inactiveTrackColor: palette.lineStrong,
         thumbColor: accent,
         overlayColor: accent.withValues(alpha: .08),
       ),
-      child: Column(
-        spacing: AppSpacing.s,
-        children: [
-          for (var index = 0; index < settings.bands.length; index++)
-            _band(control, settings, index),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.manual,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.start,
+          children: [
+            for (var index = 0; index < settings.bands.length; index++)
+              _band(control, settings, index),
+          ],
+        ),
       ),
     );
   }
@@ -347,44 +547,45 @@ class _EqualizerSheetState extends State<_EqualizerSheet> {
     final level = (_draft[index] ?? band.level.toDouble()).clamp(min, max);
     final frequency = _frequency(band.frequency);
 
-    return Column(
-      children: [
-        ExcludeSemantics(
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Text(frequency, style: context.metaText),
-              Text(
-                _level(level),
-                style: context.metaText.copyWith(fontFeatures: tabularFigures),
-                textAlign: TextAlign.end,
+    return SizedBox(
+      width: 56,
+      child: Column(
+        children: [
+          ExcludeSemantics(
+            child: Text(
+              _level(level),
+              style: context.metaText.copyWith(fontFeatures: tabularFigures),
+            ),
+          ),
+          SizedBox(
+            height: 132,
+            width: controlHeight,
+            child: RotatedBox(
+              quarterTurns: -1,
+              child: Slider(
+                min: min,
+                max: max,
+                divisions: math.max(
+                  1,
+                  (settings.maxLevel - settings.minLevel) ~/ 100,
+                ),
+                value: level,
+                label: frequency,
+                showValueIndicator: ShowValueIndicator.never,
+                semanticFormatterCallback: _level,
+                onChanged: _busy
+                    ? null
+                    : (value) => setState(() => _draft[index] = value),
+                onChangeEnd: (value) => _update(
+                  () => control.setBand(index, value.round()),
+                  'The $frequency band could not be updated.',
+                ),
               ),
-            ],
-          ),
-        ),
-        SizedBox(
-          height: controlHeight,
-          child: Slider(
-            min: min,
-            max: max,
-            divisions: math.max(
-              1,
-              (settings.maxLevel - settings.minLevel) ~/ 100,
-            ),
-            value: level,
-            label: frequency,
-            showValueIndicator: ShowValueIndicator.never,
-            semanticFormatterCallback: _level,
-            onChanged: _busy
-                ? null
-                : (value) => setState(() => _draft[index] = value),
-            onChangeEnd: (value) => _update(
-              () => control.setBand(index, value.round()),
-              'The $frequency band could not be updated.',
             ),
           ),
-        ),
-      ],
+          ExcludeSemantics(child: Text(frequency, style: context.metaText)),
+        ],
+      ),
     );
   }
 

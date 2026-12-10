@@ -406,7 +406,11 @@ class _PlayerBodyState extends State<_PlayerBody> {
   }
 
   Future<void> _showEqualizer(BuildContext context) async {
-    await openEqualizerSheet(context, widget.player.engine.equalizer);
+    await openEqualizerSheet(
+      context,
+      widget.player.engine.equalizer,
+      settingsController: AppScope.of(context).settings,
+    );
     if (mounted) await _refreshEqualizerState();
   }
 

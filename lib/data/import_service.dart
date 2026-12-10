@@ -4,11 +4,13 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
 import '../core/constants.dart';
 import '../core/youtube_gradient_cover.dart';
 import '../models/track.dart';
 import '../state/library_controller.dart';
+import 'folder_scan_service.dart';
 import 'metadata_service.dart';
 import 'youtube_downloader.dart';
 
@@ -29,6 +31,7 @@ class ImportFile {
     this.name,
     this.path, {
     this.picked,
+    this.documentUri,
     this._staging,
     this.fingerprintOverride,
     this.art,
@@ -37,6 +40,7 @@ class ImportFile {
   final String name;
   String? path;
   final PlatformFile? picked;
+  final String? documentUri;
   final String? fingerprintOverride;
   ({Uint8List bytes, String extension})? art;
   bool artCleared = false;
@@ -78,8 +82,10 @@ class ImportService {
   final LibraryController library;
   final MetadataService metadata;
   final YouTubeDownloader? _downloader;
-  bool get supportsFolders =>
+  bool get supportsFolders => FolderScanService.supported;
+  bool get _desktop =>
       Platform.isWindows || Platform.isLinux || Platform.isMacOS;
+  final folders = const FolderScanService();
 
   Future<List<ImportFile>> pickFiles() async {
     final selection = await FilePicker.pickFiles(
@@ -90,24 +96,6 @@ class ImportService {
       for (final file in selection)
         ImportFile(file.name, file.path, picked: file),
     ];
-  }
-
-  Future<({List<ImportFile> files, bool capped})> pickFolder() async {
-    final directory = await FilePicker.pickDirectory();
-    if (directory == null) return (files: <ImportFile>[], capped: false);
-    final files = <ImportFile>[];
-    await for (final entry in Directory.fromUri(
-      directory,
-    ).list(recursive: true, followLinks: false)) {
-      if (entry is! File) continue;
-      final file = ImportFile(p.basename(entry.path), entry.path);
-      if (!audioExtensions.contains(file.extension)) continue;
-      if (files.length == folderImportLimit) {
-        return (files: files, capped: true);
-      }
-      files.add(file);
-    }
-    return (files: files, capped: false);
   }
 
   Future<ImportFile> downloadYouTube(
@@ -190,15 +178,23 @@ class ImportService {
       }
       if (item.path == null) {
         final picked = item.picked;
-        if (picked == null || picked.uri.scheme != 'content') {
+        if (item.documentUri == null &&
+            (picked == null || picked.uri.scheme != 'content')) {
           throw const FileSystemException('File unavailable');
         }
-        final stage = await Directory.systemTemp.createTemp('tunli-import-');
+        final temp = item.documentUri == null
+            ? Directory.systemTemp
+            : await getTemporaryDirectory();
+        final stage = await temp.createTemp('tunli-import-');
         item._staging = stage;
         item.path = p.join(stage.path, 'source.${item.extension}');
-        await picked.readAsByteStream().cast<List<int>>().pipe(
-          File(item.path!).openWrite(),
-        );
+        if (item.documentUri case final uri?) {
+          await FolderScanService.copyDocument(uri, item.path!);
+        } else {
+          await picked!.readAsByteStream().cast<List<int>>().pipe(
+            File(item.path!).openWrite(),
+          );
+        }
       }
       final file = File(item.path!);
       final reader = await file.open();
@@ -208,11 +204,7 @@ class ImportService {
       } finally {
         await reader.close();
       }
-      item.tags = await metadata.read(
-        file.path,
-        item.name,
-        desktop: supportsFolders,
-      );
+      item.tags = await metadata.read(file.path, item.name, desktop: _desktop);
       item.status = ImportStatus.ready;
     } catch (error) {
       item.status = ImportStatus.failed;

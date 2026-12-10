@@ -19,6 +19,7 @@ import 'package:tunli/app.dart';
 import 'package:tunli/core/constants.dart';
 import 'package:tunli/core/youtube_gradient_cover.dart';
 import 'package:tunli/core/theme.dart';
+import 'package:tunli/data/folder_scan_service.dart';
 import 'package:tunli/data/import_service.dart';
 import 'package:tunli/data/library_store.dart';
 import 'package:tunli/data/lrclib_client.dart';
@@ -116,6 +117,37 @@ class _FakeMetadata extends MetadataService {
   }
 }
 
+class _FakeFolders extends FolderScanService {
+  _FakeFolders(this.names);
+
+  final List<String> names;
+
+  @override
+  Stream<FolderAudio> scan(String folder, List<String> excluded) async* {
+    for (final name in names) {
+      yield (name: name, path: '/source/$name', uri: null, size: 100);
+    }
+  }
+}
+
+class _FakeDeviceScan extends _FakeFolders {
+  _FakeDeviceScan(super.names, {this.deny = false});
+
+  final bool deny;
+
+  @override
+  bool get supportsDeviceScan => true;
+
+  @override
+  Stream<FolderAudio> scanDevice(
+    List<String> excluded, {
+    required bool Function() isCancelled,
+  }) async* {
+    if (deny) throw const AudioScanPermissionDenied();
+    yield* scan('device', excluded);
+  }
+}
+
 class _FakeImport extends ImportService {
   _FakeImport(super.library) : super(metadata: _FakeMetadata());
 
@@ -126,7 +158,12 @@ class _FakeImport extends ImportService {
   ];
 
   @override
-  bool get supportsFolders => false;
+  bool get supportsFolders => scanFolders != null;
+
+  FolderScanService? scanFolders;
+
+  @override
+  FolderScanService get folders => scanFolders ?? super.folders;
 
   @override
   Future<List<ImportFile>> pickFiles() async => picks;
@@ -217,10 +254,17 @@ class _FakeImport extends ImportService {
 class _MemorySettingsStore implements SettingsStore {
   ThemeMode mode = ThemeMode.system;
   bool rejectSave = false;
+  List<String> importFolders = const [];
+  bool autoImportScanned = false;
 
   @override
-  Future<AppSettings> load() async =>
-      AppSettings(themeMode: mode, crossfadeSeconds: crossfadeSeconds);
+  Future<AppSettings> load() async => AppSettings(
+    themeMode: mode,
+    crossfadeSeconds: crossfadeSeconds,
+    importFolders: importFolders,
+    autoScanOnLaunch: importFolders.isNotEmpty,
+    autoImportScanned: autoImportScanned,
+  );
 
   int crossfadeSeconds = 0;
 
@@ -4842,6 +4886,101 @@ void main() {
       gradientFor(find.byKey(const ValueKey('full-player-artwork'))),
       firstGradient,
     );
+  });
+
+  testWidgets(
+    'launch folder scan skips known fingerprints and enforces the cap',
+    (tester) async {
+      final config = _MemorySettingsStore()..importFolders = ['/source'];
+      await _pumpApp(
+        tester,
+        [],
+        fakeImport: true,
+        settingsStore: config,
+        onImporter: (importer) {
+          importer.read.complete();
+          importer.scanFolders = _FakeFolders([
+            'song0.wav',
+            for (var i = 0; i <= folderImportLimit; i++) 'song$i.wav',
+          ]);
+        },
+      );
+      await _nav(tester, 'Import');
+      expect(find.textContaining('Scan limit reached.'), findsOneWidget);
+      expect(
+        find.textContaining('500 queued, 0 imported, 1 skipped'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('auto-import skips files already in the library', (tester) async {
+    final config = _MemorySettingsStore()
+      ..importFolders = ['/source']
+      ..autoImportScanned = true;
+    final app = await _pumpApp(
+      tester,
+      [],
+      fakeImport: true,
+      settingsStore: config,
+      onImporter: (importer) {
+        importer.read.complete();
+        importer.scanFolders = _FakeFolders(['song.wav', 'song.wav']);
+      },
+    );
+    expect(app.library.tracks.single.sourceFingerprint, 'song.wav:100');
+    await _nav(tester, 'Import');
+    expect(
+      find.textContaining('0 queued, 1 imported, 1 skipped'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets(
+    'Auto import queues device tracks even with automatic importing enabled',
+    (tester) async {
+      final app = await _pumpApp(
+        tester,
+        [],
+        fakeImport: true,
+        settingsStore: _MemorySettingsStore()..autoImportScanned = true,
+        onImporter: (importer) {
+          importer.read.complete();
+          importer.scanFolders = _FakeDeviceScan(['Device.wav', 'Device.wav']);
+        },
+      );
+      await _nav(tester, 'Import');
+      expect(find.text('Scan folders'), findsOneWidget);
+      await tester.tap(find.text('Auto import'));
+      await tester.pumpAndSettle();
+      expect(app.library.tracks, isEmpty);
+      expect(find.text('Import 1 track'), findsOneWidget);
+      expect(
+        find.textContaining('1 queued, 0 imported, 1 skipped'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets('Auto import explains audio access after permission denial', (
+    tester,
+  ) async {
+    await _pumpApp(
+      tester,
+      [],
+      fakeImport: true,
+      onImporter: (importer) {
+        importer.scanFolders = _FakeDeviceScan([], deny: true);
+      },
+    );
+    await _nav(tester, 'Import');
+    await tester.tap(find.text('Auto import'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('Allow audio access in Android Settings'),
+      findsOneWidget,
+    );
+    expect(find.text('Choose folder'), findsOneWidget);
   });
 
   testWidgets('Import shows a blank YouTube URL field', (tester) async {

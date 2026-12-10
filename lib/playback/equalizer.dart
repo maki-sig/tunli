@@ -54,6 +54,27 @@ class CachedEqualizer implements EqualizerControl {
       _remember(_control.setBand(index, level));
 }
 
+Future<EqualizerSettings?> applyEqualizerBands(
+  EqualizerControl control,
+  EqualizerSettings current,
+  List<({int frequency, int level})> bands,
+) async {
+  final byFrequency = {for (final band in bands) band.frequency: band.level};
+  EqualizerSettings? updated = current;
+  for (final (index, band) in current.bands.indexed) {
+    final level =
+        byFrequency[band.frequency] ??
+        (index < bands.length ? bands[index].level : null);
+    if (level == null) continue;
+    final target = level.clamp(current.minLevel, current.maxLevel);
+    if (target != band.level) {
+      updated = await control.setBand(index, target);
+      if (updated == null) return null;
+    }
+  }
+  return updated;
+}
+
 class AndroidEqualizer implements EqualizerControl {
   const AndroidEqualizer(String playerId)
     : _playerId = playerId,
